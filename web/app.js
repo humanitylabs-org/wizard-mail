@@ -998,7 +998,7 @@
     function drawFiles() {
       chips.replaceChildren(...files.map(f => {
         const li = el('li', null, 'wz-chip wm-cfile' + (f.reading ? ' wm-reading' : ''));
-        li.append(el('span', f.name, 'wm-cfname'), el('small', f.reading ? 'Reading…' : size(f.size)));
+        li.append(el('span', f.name, 'wm-cfname'), el('small', f.reading ? 'Reading…' : fileSize(f.size)));
         li.append(button('✕', () => { files.splice(files.indexOf(f), 1); dirty(); drawFiles(); }, 'wm-cfx', { 'aria-label': `Remove ${f.name}` }));
         return li;
       }));
@@ -1018,8 +1018,9 @@
         files.push(f);
         f.ready = new Promise(done => {
           const r = new FileReader();
-          r.onload = () => { const url = String(r.result || ''); f.base64 = url.slice(url.indexOf(',') + 1); f.reading = false; drawFiles(); done(); };
-          r.onerror = () => { files.splice(files.indexOf(f), 1); msgLine.textContent = `${f.name} could not be read. Try again.`; drawFiles(); done(); };
+          // done() first: a redraw that throws must never leave Save/Send waiting on this file (#47).
+          r.onload = () => { const url = String(r.result || ''); f.base64 = url.slice(url.indexOf(',') + 1); f.reading = false; done(); drawFiles(); };
+          r.onerror = r.onabort = () => { done(); const i = files.indexOf(f); if (i >= 0) files.splice(i, 1); msgLine.textContent = `${f.name} could not be read. Try again.`; drawFiles(); };
           r.readAsDataURL(file);
         });
       }

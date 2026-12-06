@@ -1026,6 +1026,53 @@ class ReaderFrameTests(unittest.TestCase):
         self.assertNotIn('Math.max(120, doc.documentElement.scrollHeight)', frame)
 
 
+class ComposerAttachTests(unittest.TestCase):
+    """#47: a picked file stayed on "Reading…" for ever (drawFiles called an undefined size()), later files were not
+    shown and Save/Send waited for ever. Runs the composer's own attach code in node with two files."""
+
+    def test_two_files_show_sizes_and_reach_the_draft(self):
+        import shutil
+        import subprocess
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        js = (ROOT / 'web/app.js').read_text()
+        code = js[js.index('    function drawFiles() {'):js.index("    picker.addEventListener('change'")]
+        harness = """
+const el = (tag, text, cls) => ({ tag, text, cls, kids: [], append(...k) { this.kids.push(...k); } });
+const button = (text, fn, cls) => ({ tag: 'button', text, cls, fn });
+const chips = { kids: [], replaceChildren(...k) { this.kids = k; } };
+const msgLine = { textContent: '' };
+const files = [], MAX_FILES = 10, MAX_BYTES = 18 * 1048576;
+const sourceOf = () => 'google', accountNow = () => 'google:me@gmail.com', dirty = () => {};
+class FileReader {
+  readAsDataURL(file) { setTimeout(() => { if (file.broken) { this.onabort(); return; } this.result = 'data:x;base64,' + file.b64; this.onload(); }, 5); }
+}
+const errors = [];
+process.on('uncaughtException', e => { errors.push(String(e && e.message)); });
+CODE
+const shown = () => chips.kids.map(li => li.kids[1].text);
+(async () => {
+  addFiles([{ name: 'passport.jpg', type: 'image/jpeg', size: 2516582, b64: 'QUJD' }]);
+  addFiles([{ name: 'va-letter.pdf', type: 'application/pdf', size: 300000, b64: 'REVG' }, { name: 'gone.txt', size: 3, broken: true }]);
+  const reading = shown();
+  const done = await Promise.race([Promise.all(files.map(f => f.ready)).then(() => true), new Promise(r => setTimeout(() => r(false), 2000))]);
+  const live = files.filter(f => f.base64 != null).map(f => ({ name: f.name, mime: f.mime || undefined, base64: f.base64 }));
+  console.log(JSON.stringify({ reading, done, chips: shown(), attachments: live, msg: msgLine.textContent, errors }));
+})();
+""".replace('CODE', code)
+        out = subprocess.run([node, '-e', harness], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        got = json.loads(out.stdout)
+        self.assertEqual(got['errors'], [])
+        self.assertEqual(got['reading'], ['Reading…', 'Reading…', 'Reading…'])
+        self.assertTrue(got['done'], 'Save/Send would wait for ever on a file read')
+        self.assertEqual(got['chips'], ['2.4 MB', '293 KB'])
+        self.assertEqual(got['attachments'], [{'name': 'passport.jpg', 'mime': 'image/jpeg', 'base64': 'QUJD'},
+                                              {'name': 'va-letter.pdf', 'mime': 'application/pdf', 'base64': 'REVG'}])
+        self.assertEqual(got['msg'], 'gone.txt could not be read. Try again.')
+
+
 class PackageTests(unittest.TestCase):
     def test_recipe_is_fresh_and_versions_agree(self):
         import package
