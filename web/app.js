@@ -1201,6 +1201,21 @@
     else if (name === 'markall') markAll();
     else if (name === 'unread') toggleUnread();
   });
+  // One app frame (wizard-ux issue 2544, Wizard's switch wizard/app-frame, off by default): on a phone Wizard draws Mail's
+  // only header, so Search and Write sit there, in the same places as in every app (WizardApp.titlebar), and the bottom
+  // bar keeps only the search field Search opens. Wizard says so through html[data-wz-frame]; html[data-frame-head]
+  // once it shows them (styles.css). Off, or an older Wizard: the bottom bar stays as it is.
+  const FRAME_TOOLS = [{ id: 'search', kind: 'button', icon: 'search', text: 'Search', label: 'Search mail' }, { id: 'write', kind: 'button', icon: 'compose', text: 'Write', label: 'Write' }];
+  let frameKey = null, frameGen = 0;
+  function syncFrame() {
+    const tb = window.WizardApp?.titlebar, want = !!tb?.set && document.documentElement.hasAttribute('data-wz-frame') && phoneSize();
+    const key = String(want); if (key === frameKey) return; frameKey = key;
+    if (!tb?.set) { document.documentElement.removeAttribute('data-frame-head'); return; }
+    const gen = ++frameGen;
+    let pending; try { pending = Promise.resolve(tb.set(want ? FRAME_TOOLS : null, ({ id } = {}) => { if (id === 'search') find(); else if (id === 'write') compose(); })); } catch (_) { pending = Promise.resolve(false); }
+    pending.then(ok => ok === true, () => false).then(ok => { if (gen === frameGen) document.documentElement.toggleAttribute('data-frame-head', want && ok); });
+  }
+  try { new MutationObserver(syncFrame).observe(document.documentElement, { attributes: true, attributeFilter: ['data-wz-frame'] }); } catch (_) {}
   $('.wm-search').addEventListener('submit', e => { e.preventDefault(); state.q = e.target.q.value.trim(); bsearch.q.value = state.q; load(true); });
   $('.wm-search input').addEventListener('search', e => { if (!e.target.value && state.q) { state.q = ''; load(true); } });
   // New mail on return, at most every two minutes (each refresh costs Composio calls on Quick connect accounts).
@@ -1212,6 +1227,7 @@
     // crossing between phone and wide flips the list order
     if (phoneOrder !== null && phoneOrder !== phoneSize() && state.messages.length) renderList();
     if (!phoneSize() && state.finding) { state.finding = false; bbar.classList.remove('wm-finding'); bsearch.hidden = true; }
+    syncFrame();
   }).observe(root);
 
   // ---------- badge and Wizard inbox links ----------

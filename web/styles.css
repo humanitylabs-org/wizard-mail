@@ -378,3 +378,8 @@ html[data-presentation="immersive"] .wm-bbar, html[data-presentation="immersive"
   color: var(--wz-accent); font: inherit; font-size: .8125rem; cursor: pointer; }
 /* A phone keeps the strip short so the inbox stays in view: the newest two drafts. */
 @media (max-width: 599px) { .wm-drow:nth-child(n+3) { display: none; } .wm-dby { display: none; } }
+
+/* One app frame (wizard-ux issue 2544, Wizard's switch wizard/app-frame): Search and Write are in Wizard's header
+ * (app.js syncFrame), so the phone's bottom bar shows only the search field while searching; pull down refreshes. */
+html[data-frame-head] .wm-bbar:not(.wm-finding) { display: none; }
+html[data-frame-head] .wm-bbar.wm-finding .wm-bcells { display: none; }
