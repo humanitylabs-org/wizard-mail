@@ -1,4 +1,5 @@
-"""Write runtipi/docker-compose.yml: one stdlib Python container with this app's source inlined (zlib + base64).
+"""Write runtipi/docker-compose.yml: one stdlib Python container with this app's source inlined (zlib + base64,
+split over several start arguments of at most 64 KB each).
 Run after every source edit; tests/test_package.py fails when the recipe is stale. (`wam package-inline` would
 regenerate the template recipe and drop this app's environment, so this script owns the whole file.)"""
 import base64
@@ -21,11 +22,17 @@ STORE_START = ('set -eu; S=/var/lib/wizard-mail/store; umask 077; mkdir -p "$$S/
                'printf \'{"@type":"RocksDb","path":"%s/db/"}\' "$$S" > "$$S/config.json"; '
                'STALWART_RECOVERY_ADMIN="admin:$$(cat "$$S/secret")"; export STALWART_RECOVERY_ADMIN; '
                'exec /usr/local/bin/stalwart --config "$$S/config.json"')
-LOADER = ("import base64,json,pathlib,runpy,zlib\nroot=pathlib.Path('/tmp/wizard-app');root.mkdir(exist_ok=True)\n"
-          "files=json.loads(zlib.decompress(base64.b64decode('{blob}')))\n"
+# Linux refuses any single exec argument over 128 KiB (MAX_ARG_STRLEN, wizard-mail#57), so the packed source rides
+# as several arguments after the small loader, each at most CHUNK bytes; the loader joins them from sys.argv.
+CHUNK = 64_000
+ARG_MAX_BYTES = 96_000      # tests/test_mail.py PackageTests fails on any longer line in the recipe
+TOTAL_MAX_BYTES = 1_000_000  # all arguments together share ~2 MB (ARG_MAX); stay well under it
+LOADER = ("import base64,json,pathlib,runpy,sys,zlib\nroot=pathlib.Path('/tmp/wizard-app');root.mkdir(exist_ok=True)\n"
+          "files=json.loads(zlib.decompress(base64.b64decode(''.join(sys.argv[1:]))))\n"
           "for name,text in files.items():\n p=root/name;p.parent.mkdir(parents=True,exist_ok=True);p.write_text(text)\n"
-          "runpy.run_path(str(root/'app/server.py'),run_name='__main__')\n")
-HEAD = f"""# Mail: one stdlib Python container; the app source is inlined below (refresh with `python3 tools/package.py`).
+          "sys.argv=[str(root/'app/server.py')]\n"
+          "runpy.run_path(sys.argv[0],run_name='__main__')\n")
+HEAD = f"""# Mail: one stdlib Python container; the app source is inlined below in 64 KB arguments (refresh with `python3 tools/package.py`).
 # Mail asks the Google and Microsoft apps over the Wizard app network. It also copies
 # that mail into wizard-mail-store (stock Stalwart, on the app network only) and reads it from there.
 services:
@@ -63,6 +70,7 @@ services:
     command:
     - python
     - -c
+    - {json.dumps(LOADER)}
 """
 TAIL = f"""    x-runtipi:
       is_main: true
@@ -91,17 +99,25 @@ x-runtipi:
 """
 
 
-def build():
+def chunks():
     files = {name: (ROOT / name).read_text() for name in FILES}
     blob = base64.b64encode(zlib.compress(json.dumps(files, sort_keys=True).encode(), 9)).decode()
-    command = LOADER.replace('{blob}', blob)
-    if len(command.encode()) > 120_000:
-        sys.exit(f'inline command is {len(command)} bytes; Linux allows 128 KiB per argument')
-    compile(command, 'loader', 'exec')
-    return HEAD + '    - ' + json.dumps(command) + '\n' + TAIL
+    return [blob[i:i + CHUNK] for i in range(0, len(blob), CHUNK)]
+
+
+def build():
+    parts = chunks()
+    compile(LOADER, 'loader', 'exec')
+    if sum(len(p) for p in parts) > TOTAL_MAX_BYTES:
+        sys.exit('packed source is over 1 MB; ship Mail in an image instead')
+    text = HEAD + ''.join(f'    - {json.dumps(p)}\n' for p in parts) + TAIL
+    long = [n for n, line in enumerate(text.splitlines(), 1) if len(line.encode()) > ARG_MAX_BYTES]
+    if long:
+        sys.exit(f'recipe line(s) {long} over {ARG_MAX_BYTES} bytes; Linux refuses one argument over 128 KiB')
+    return text
 
 
 if __name__ == '__main__':
     text = build()
     (ROOT / 'runtipi' / 'docker-compose.yml').write_text(text)
-    print('embedded', len(FILES), 'files,', len(text), 'bytes ->', 'runtipi/docker-compose.yml')
+    print('embedded', len(FILES), 'files in', len(chunks()), 'arguments,', len(text), 'bytes ->', 'runtipi/docker-compose.yml')

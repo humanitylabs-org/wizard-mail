@@ -3,11 +3,13 @@ nothing talks to Google, Microsoft or Composio."""
 import base64
 import http.client
 import json
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+import zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -1085,6 +1087,25 @@ class PackageTests(unittest.TestCase):
         self.assertEqual(config['port'], package.PORT)
         for name in ('app/server.py', 'app/sources.py', 'app/sanitize.py', 'web/app.js', 'web/connect.js', 'web/index.html'):
             self.assertIn(name, package.FILES)
+
+    def test_no_start_argument_near_the_linux_limit(self):
+        # Linux refuses one exec argument over 128 KiB (wizard-mail#57). An argument never spans recipe lines, so
+        # every line under 96 KB keeps every command, entrypoint and environment string under the limit.
+        for n, line in enumerate((ROOT / 'runtipi/docker-compose.yml').read_text().splitlines(), 1):
+            self.assertLess(len(line.encode()), 96_000, f'runtipi/docker-compose.yml line {n} is too long')
+
+    def test_loader_joins_split_arguments(self):
+        import package
+        files = {'app/server.py': "import sys,pathlib\nprint('ran', sys.argv[0], pathlib.Path(__file__).parent.parent.joinpath('web/x.js').read_text())\n",
+                 'web/x.js': 'x' * 10}
+        blob = base64.b64encode(zlib.compress(json.dumps(files).encode())).decode()
+        parts = [blob[i:i + 7] for i in range(0, len(blob), 7)]
+        with tempfile.TemporaryDirectory() as tmp:
+            loader = package.LOADER.replace("'/tmp/wizard-app'", repr(tmp))
+            out = subprocess.run([sys.executable, '-c', loader, *parts], capture_output=True, text=True, check=True).stdout
+        self.assertEqual(out.split()[0], 'ran')
+        self.assertTrue(out.split()[1].endswith('app/server.py'))
+        self.assertEqual(out.split()[2], 'x' * 10)
 
 
 if __name__ == '__main__':
