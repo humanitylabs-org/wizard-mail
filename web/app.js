@@ -59,7 +59,7 @@
   function narrow() { return root.clientWidth < 720; }
   // Phone-sized window: thumb bars at the bottom and the newest mail at the bottom of the list.
   function phoneSize() { return root.clientWidth < 600; }
-  function setView(v) { state.view = v; root.dataset.view = v; }
+  function setView(v) { state.view = v; root.dataset.view = v; syncTabs(); }
   // Compact list (Miguel's default): sender, subject, time and the unread dot; Settings brings previews back.
   // Kept on this device only.
   const PREVIEWS = 'wizard-mail.previews';
@@ -281,6 +281,7 @@
     const uf = $('.wm-unreadf');
     $('.wm-filter').hidden = !UNREADABLE.has(state.folder);
     uf.setAttribute('aria-pressed', String(state.unread));
+    syncTabs();
   }
   // Unread count on Inbox (chip and side item) and the Unread chip, from the same list the app badge counts
   // (newest 50 unread inbox mail; '50+' when there is more). Follows the account picked at the top.
@@ -310,7 +311,7 @@
   let switches = [];
   const switchOn = (id) => !!switches.find(x => x.id === id)?.on;
   async function loadSwitches() {
-    const was = switchOn('drafts-waiting');
+    const was = switchOn('drafts-waiting'), wasList = redesign();
     try {
       const r = await fetch('api/switches', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Switch': '1' } });
       if (r.ok) switches = (await r.json()).switches || [];
@@ -318,6 +319,8 @@
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
+    root.classList.toggle('wm-redesign', redesign());
+    if (redesign() !== wasList) { if (state.messages.length) renderList(); syncTabs(); }
   }
   let drafts = { drafts: [], count: 0, more: false }, draftsFor = '';
   function draftCount() { return switchOn('drafts-waiting') && drafts.count ? (drafts.more ? `${drafts.count}+` : String(drafts.count)) : ''; }
@@ -486,6 +489,7 @@
     const subj = el('span', m.subject || '(no subject)', 'wm-subj');
     const main = el('span', null, 'wm-itemmain');
     main.append(top, subj);
+    if (redesign()) return redesignedItem(b, m, name, top, main, many);
     if (previewsOn()) {
       b.append(el('span', initial(name.replace(/^To /, '')), 'wz-tile wm-avatar', { 'aria-hidden': 'true' }));
       main.append(el('span', m.snippet || '', 'wm-snip'));
@@ -494,6 +498,42 @@
     b.append(main);
     if (m.unread) b.append(el('span', '', 'wm-unread', { 'aria-label': 'Unread' }));
     return b;
+  }
+  // Mail list redesign (issue 52, Mail's switch list-redesign, off by default): every row has the sender's picture in one
+  // fixed slot on the left (the picture the source gives, else the sender's initial in the same slot; never an app or
+  // platform mark), and the time plus one white unread dot sit in a fixed zone at the right of the first line. The dot's
+  // place is kept on read rows too, so every time ends at the same x and marking read or unread never moves it.
+  function redesignedItem(b, m, name, top, main, many) {
+    b.classList.add('wm-r2');
+    const when = top.querySelector('.wm-when');
+    const meta = el('span', null, 'wm-meta');
+    meta.append(when, el('span', '', 'wm-udot', { 'aria-hidden': 'true' }));
+    top.append(meta);
+    b.setAttribute('aria-label', [m.unread ? 'Unread' : '', name, m.subject || '(no subject)', when.textContent].filter(Boolean).join(', '));
+    if (previewsOn()) {
+      main.append(el('span', m.snippet || '', 'wm-snip'));
+      if (many) main.append(el('span', m.account_email, 'wm-acct'));
+    } else if (many) b.title = m.account_email || '';
+    b.append(avatar(m, name), main);
+    return b;
+  }
+  // Only a picture the source hands over inline (data:image), so showing a row never fetches anything from outside.
+  const AVATAR_PIC = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
+  function avatar(m, name) {
+    const box = el('span', null, 'wz-tile wm-avatar', { 'aria-hidden': 'true' });
+    const pic = [m.from && m.from.avatar, m.avatar].find(x => typeof x === 'string' && AVATAR_PIC.test(x));
+    if (pic && state.folder !== 'sent' && state.folder !== 'drafts') {
+      const img = el('img', null, 'wm-apic', { src: pic, alt: '', decoding: 'async' });
+      img.onerror = () => { img.remove(); box.textContent = initial(name); };
+      box.append(img);
+    } else box.textContent = initial(name.replace(/^To /, ''));
+    return box;
+  }
+  function redesign() { return switchOn('list-redesign'); }
+  function readRow(row) {
+    row.classList.remove('unread');
+    const dot = row.querySelector('.wm-unread'); if (dot) dot.remove();
+    if (row.hasAttribute('aria-label')) row.setAttribute('aria-label', row.getAttribute('aria-label').replace(/^Unread, /, ''));
   }
 
   // ---------- reader ----------
@@ -530,7 +570,7 @@
     if (m.unread && state.folder !== 'drafts') {
       m.unread = false;
       const row = listEl.querySelector(`.wm-item[data-id="${CSS.escape(m.id)}"]`);
-      if (row) { row.classList.remove('unread'); const dot = row.querySelector('.wm-unread'); if (dot) dot.remove(); }
+      if (row) readRow(row);
       api('api/update', { account: m.account, id: m.id, read: true }).then(() => readOne(m)).catch(() => {});
     }
   }
@@ -1169,6 +1209,7 @@
   const bbar = $('.wm-bbar'), bsearch = $('.wm-bsearch');
   function find() {
     state.finding = true;
+    syncTabs();
     bbar.classList.add('wm-finding');
     bsearch.hidden = false;
     bsearch.q.value = state.q;
@@ -1176,6 +1217,7 @@
   }
   function unfind() {
     state.finding = false;
+    syncTabs();
     bbar.classList.remove('wm-finding');
     bsearch.hidden = true;
     bsearch.q.blur();
@@ -1215,7 +1257,43 @@
     let pending; try { pending = Promise.resolve(tb.set(want ? FRAME_TOOLS : null, ({ id } = {}) => { if (id === 'search') find(); else if (id === 'write') compose(); })); } catch (_) { pending = Promise.resolve(false); }
     pending.then(ok => ok === true, () => false).then(ok => { if (gen === frameGen) document.documentElement.toggleAttribute('data-frame-head', want && ok); });
   }
-  try { new MutationObserver(syncFrame).observe(document.documentElement, { attributes: true, attributeFilter: ['data-wz-frame'] }); } catch (_) {}
+  try { new MutationObserver(() => { syncFrame(); syncTabs(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-wz-frame'] }); } catch (_) {}
+  // Mail list redesign (issue 52, Mail's switch list-redesign, off by default) in Wizard's one app frame: on a phone Mail
+  // hands Wizard its Inbox, Sent and Filter tabs (WizardApp.tabs), which Wizard draws in its one shared tab bar right
+  // above the phone bar; Mail never draws or places that bar itself. While Wizard shows them, html[data-wm-tabs] hides
+  // Mail's own folder and Unread chips (styles.css); Filter shows those same chips again (Drafts, Archive, Trash, Unread),
+  // so no second filter system. The tabs step aside while a message, search or sheet is open, so they never cover it.
+  let tabsKey = 'null', tabsGen = 0, filtersOpen = false;
+  function tabList() {
+    const inbox = state.folder === 'inbox' && !state.unread, sent = state.folder === 'sent';
+    return [{ id: 'inbox', label: 'Inbox', on: inbox }, { id: 'sent', label: 'Sent', on: sent }, { id: 'filter', label: 'Filter', on: !inbox && !sent, menu: true }];
+  }
+  function onTab({ id } = {}) {
+    if (id === 'inbox' || id === 'sent') { filtersOpen = false; root.classList.remove('wm-filters-open'); pickFolder(id, false); return; }
+    if (id !== 'filter') return;
+    filtersOpen = !filtersOpen;
+    root.classList.toggle('wm-filters-open', filtersOpen);
+  }
+  function syncTabs() {
+    const api = window.WizardApp?.tabs;
+    const want = !!api?.set && redesign() && document.documentElement.hasAttribute('data-wz-frame') && phoneSize() && mailAccounts().length > 0
+      && state.view === 'list' && !state.finding && !document.querySelector('dialog[open], .wc-layer, .wm-viewer');
+    const list = want ? tabList() : null;
+    const key = JSON.stringify(list); if (key === tabsKey) return; tabsKey = key;
+    if (!api?.set) { document.documentElement.removeAttribute('data-wm-tabs'); return; }
+    const gen = ++tabsGen;
+    let pending; try { pending = Promise.resolve(api.set(list, onTab)); } catch (_) { pending = Promise.resolve(false); }
+    pending.then(ok => ok === true, () => false).then(ok => {
+      if (gen !== tabsGen) return;
+      const had = document.documentElement.hasAttribute('data-wm-tabs');
+      document.documentElement.toggleAttribute('data-wm-tabs', !!list && ok);
+      if (!list || !ok) { filtersOpen = false; root.classList.remove('wm-filters-open'); }
+      // the list gained or lost room at its bottom for the bar: keep the newest mail in view on a phone
+      if (had !== (!!list && ok) && phoneOrder && stick) listEl.scrollTop = listEl.scrollHeight;
+    });
+  }
+  // Sheets, the composer and the photo viewer come and go as elements; the tabs follow them.
+  try { new MutationObserver(() => syncTabs()).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['open'] }); } catch (_) {}
   $('.wm-search').addEventListener('submit', e => { e.preventDefault(); state.q = e.target.q.value.trim(); bsearch.q.value = state.q; load(true); });
   $('.wm-search input').addEventListener('search', e => { if (!e.target.value && state.q) { state.q = ''; load(true); } });
   // New mail on return, at most every two minutes (each refresh costs Composio calls on Quick connect accounts).
@@ -1228,6 +1306,7 @@
     if (phoneOrder !== null && phoneOrder !== phoneSize() && state.messages.length) renderList();
     if (!phoneSize() && state.finding) { state.finding = false; bbar.classList.remove('wm-finding'); bsearch.hidden = true; }
     syncFrame();
+    syncTabs();
   }).observe(root);
 
   // ---------- badge and Wizard inbox links ----------
