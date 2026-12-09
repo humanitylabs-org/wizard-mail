@@ -1250,14 +1250,16 @@
   const FRAME_TOOLS = [{ id: 'search', kind: 'button', icon: 'search', text: 'Search', label: 'Search mail' }, { id: 'write', kind: 'button', icon: 'compose', text: 'Write', label: 'Write' }];
   let frameKey = null, frameGen = 0;
   function syncFrame() {
-    const tb = window.WizardApp?.titlebar, want = !!tb?.set && document.documentElement.hasAttribute('data-wz-frame') && phoneSize();
+    // Also while Wizard's bottom bar holds Mail's tabs on its own icon (wizard-ux issue 2648, html[data-wm-tabs] outside the
+    // frame): Search and Write go to Wizard's header there too, so Mail's own bottom bar doesn't sit over Wizard's.
+    const html = document.documentElement, tb = window.WizardApp?.titlebar, want = !!tb?.set && (html.hasAttribute('data-wz-frame') || html.hasAttribute('data-wm-tabs')) && phoneSize();
     const key = String(want); if (key === frameKey) return; frameKey = key;
     if (!tb?.set) { document.documentElement.removeAttribute('data-frame-head'); return; }
     const gen = ++frameGen;
     let pending; try { pending = Promise.resolve(tb.set(want ? FRAME_TOOLS : null, ({ id } = {}) => { if (id === 'search') find(); else if (id === 'write') compose(); })); } catch (_) { pending = Promise.resolve(false); }
     pending.then(ok => ok === true, () => false).then(ok => { if (gen === frameGen) document.documentElement.toggleAttribute('data-frame-head', want && ok); });
   }
-  try { new MutationObserver(() => { syncFrame(); syncTabs(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-wz-frame'] }); } catch (_) {}
+  try { new MutationObserver(() => { syncFrame(); syncTabs(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-wz-frame', 'data-wm-tabs'] }); } catch (_) {}
   // Mail list redesign (issue 52, Mail's switch list-redesign, off by default) in Wizard's one app frame: on a phone Mail
   // hands Wizard its Inbox, Sent and Filter tabs (WizardApp.tabs), which Wizard draws in its one shared tab bar right
   // above the phone bar; Mail never draws or places that bar itself. While Wizard shows them, html[data-wm-tabs] hides
@@ -1276,7 +1278,12 @@
   }
   function syncTabs() {
     const api = window.WizardApp?.tabs;
-    const want = !!api?.set && redesign() && document.documentElement.hasAttribute('data-wz-frame') && phoneSize() && mailAccounts().length > 0
+    // Opened from its own home-screen icon (wizard-ux issue 2648, Wizard's switch wizard/standalone-app-bottom-navigation, off
+    // by default), Wizard puts these tabs in its bottom bar around the orb, so outside Wizard's one app frame Mail offers
+    // them whatever its own list-redesign switch says. Wizard answers true only while it draws them; otherwise (Wizard's
+    // switch off, an older Wizard, a window in the main Wizard shell) the answer is false and nothing changes here.
+    const framed = document.documentElement.hasAttribute('data-wz-frame');
+    const want = !!api?.set && (framed ? redesign() : true) && phoneSize() && mailAccounts().length > 0
       && state.view === 'list' && !state.finding && !document.querySelector('dialog[open], .wc-layer, .wm-viewer');
     const list = want ? tabList() : null;
     const key = JSON.stringify(list); if (key === tabsKey) return; tabsKey = key;

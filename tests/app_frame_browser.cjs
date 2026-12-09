@@ -82,11 +82,59 @@ async function run(browser, w, safe, on) {
   ok(!errs.length, `${tag}: no page errors`, errs.slice(0, 3));
   await ctx.close();
 }
+// wizard-ux issue 2648 (Wizard's switch wizard/standalone-app-bottom-navigation, off by default): Mail opened from its own
+// home-screen icon (index.html?app-session=wizard-mail). On: Inbox · Sent (orb) Filter · AI Chats are Wizard's
+// bottom bar, Mail's folder chips and its own bottom bar are gone (Search and Write in Wizard's header), a tap on Sent
+// opens Sent in Mail. Off: Mail's own bottom bar and chips, no bar from Wizard. Skipped with a Wizard without the switch.
+async function standalone(browser, w, on) {
+  const tag = `own icon ${w}px switch=${on ? 'on' : 'off'}`;
+  const ctx = await browser.newContext({viewport: {width: w, height: 852}, isMobile: true, hasTouch: true, deviceScaleFactor: 1});
+  await ctx.addInitScript(([on, app]) => {
+    if (window !== top) return;
+    localStorage.setItem('wos.coached', 'true'); localStorage.setItem('wos.tour.done', '1'); localStorage.setItem('wux.apps.v1', JSON.stringify([app]));
+    localStorage.setItem('wos.skin-tweaks.v1', JSON.stringify({version: 1, preset: 'none', off: {}, mix: on ? {'wizard/standalone-app-bottom-navigation': true} : {}}));
+    localStorage.setItem('wos.channel.v1', 'latest'); localStorage.setItem('wos.tweaks.expect', JSON.stringify(on ? ['wizard/standalone-app-bottom-navigation'] : []));
+  }, [on, APP]);
+  await ctx.route('https://x.test/**', async route => {
+    const pn = decodeURIComponent(new URL(route.request().url()).pathname);
+    if (pn.startsWith('/wizard-os-home/')) return serveFile(route, path.join(SHELL, pn.slice(16) || 'index.html'));
+    if (pn.startsWith('/wizard-mail/')) return mail(route, pn.slice(13));
+    const j = (b, s = 200) => route.fulfill({status: s, contentType: 'application/json', body: JSON.stringify(b)});
+    if (pn === '/wizard/v1/apps') return j({apps: [APP]});
+    if (pn === '/wizard/hermes/api/sessions') return j({sessions: []});
+    return j({}, route.request().method() === 'GET' ? 404 : 403);
+  });
+  const p = await ctx.newPage(), errs = []; p.on('pageerror', e => errs.push(e.message));
+  await p.goto(`https://x.test/wizard-os-home/index.html?app-session=${APP.id}`, {waitUntil: 'commit'});
+  await p.waitForSelector('#singleApp iframe.appframe', {timeout: 30000}); await p.waitForTimeout(6000);
+  const look = () => p.evaluate(() => {
+    const nav = document.querySelector('#singleApp > .wapp-nav'), d = document.querySelector('#singleApp > iframe')?.contentDocument;
+    const vis = e => !!e && getComputedStyle(e).display !== 'none' && getComputedStyle(e).visibility !== 'hidden' && e.getBoundingClientRect().height > 0;
+    const head = [...document.querySelectorAll('#singleApp > .wapp-head .wtool')].map(b => b.getAttribute('aria-label') || b.textContent.trim());
+    return {items: nav ? [...nav.querySelectorAll('button')].map(b => b.dataset.tab || (b.dataset.wact === 'appchats' ? 'ai-chats' : '?')) : null, lit: nav?.querySelector('button.on')?.dataset.tab || '', head,
+      chips: [...(d?.querySelectorAll('.wm-folders .wm-fchip') || [])].filter(vis).map(c => c.dataset.folder), write: vis(d?.querySelector('.wm-bbar, .wm-bottom, [data-act=compose]')), folder: d?.querySelector('.wm-fchip[aria-selected=true]')?.dataset.folder || ''};
+  });
+  const S = await look();
+  if (on) {
+    ok(JSON.stringify(S.items) === JSON.stringify(['inbox', 'sent', 'filter', 'ai-chats']), `${tag}: Inbox, Sent, Filter in Wizard's bottom bar, AI Chats last`, S);
+    ok(!S.chips.length, `${tag}: Mail's folder chips are gone (Filter brings them back)`, S);
+    await p.locator('#singleApp > .wapp-nav button[data-tab=filter]').click(); await p.waitForTimeout(800);
+    ok((await look()).chips.includes('drafts'), `${tag}: Filter in the bar shows Mail's other folders`);
+    await p.locator('#singleApp > .wapp-nav button[data-tab=filter]').click(); await p.waitForTimeout(500);
+    ok(S.head.length >= 2, `${tag}: Search and Write sit in Wizard's header`, S);
+    await p.locator('#singleApp > .wapp-nav button[data-tab=sent]').click(); await p.waitForTimeout(1200);
+    const U = await look(); ok(U.lit === 'sent' && U.folder === 'sent', `${tag}: a tap on Sent in the bar opens Sent in Mail`, U);
+  } else ok(S.items === null && S.chips.includes('inbox'), `${tag}: switch off, Mail's own chips and no bar from Wizard`, S);
+  ok(!errs.length, `${tag}: no page errors`, errs.slice(0, 3));
+  await ctx.close();
+}
 (async () => {
   const browser = await chromium.launch();
   try {
     for (const w of [393, 320]) for (const safe of [0, 34]) await run(browser, w, safe, true);
     await run(browser, 393, 0, false);
+    if (fs.existsSync(path.join(SHELL, 'tweaks/wizard/standalone-app-bottom-navigation/manifest.json'))) for (const w of [412, 360]) for (const on of [true, false]) await standalone(browser, w, on);
+    else console.log('skip: this Wizard has no wizard/standalone-app-bottom-navigation');
   } catch (e) { fails.push('probe ran: ' + e.message); }
   finally { await browser.close(); }
   for (const s of seen) console.log('ok  ', s);
