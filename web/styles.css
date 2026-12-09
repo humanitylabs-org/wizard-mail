@@ -383,3 +383,30 @@ html[data-presentation="immersive"] .wm-bbar, html[data-presentation="immersive"
  * (app.js syncFrame), so the phone's bottom bar shows only the search field while searching; pull down refreshes. */
 html[data-frame-head] .wm-bbar:not(.wm-finding) { display: none; }
 html[data-frame-head] .wm-bbar.wm-finding .wm-bcells { display: none; }
+
+/* Mail list redesign (issue 52, Mail's switch list-redesign, off by default; app.js redesignedItem, syncTabs).
+ * Rows: the sender's picture in one fixed 40 px slot on the left, and on the first line a fixed metadata zone at the
+ * right: the time, then an 8 px place for one white unread dot that is kept on read rows too, so every time ends at the
+ * same x and marking read or unread never moves it. */
+.wm-redesign .wm-item.wm-r2 { align-items: center; gap: var(--wz-space-3, 12px); }
+.wm-redesign .wm-r2 .wm-avatar { flex: none; width: 40px; height: 40px; border-radius: 50%; overflow: hidden; display: grid; place-items: center; font-size: .95rem; font-weight: 650; }
+.wm-redesign .wm-r2 .wm-apic { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wm-redesign .wm-r2 + .wm-r2::before { left: 60px; }
+.wm-redesign .wm-r2 .wm-line { display: flex; align-items: baseline; gap: var(--wz-space-2, 8px); }
+.wm-redesign .wm-r2 .wm-meta { flex: none; display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
+.wm-redesign .wm-r2 .wm-meta .wm-when, .wm-redesign .wm-item.wm-r2.unread .wm-when { margin: 0; text-align: right; }
+.wm-redesign .wm-item.wm-r2.unread .wm-when { color: var(--wz-text); font-weight: 600; }
+.wm-redesign .wm-r2 .wm-udot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: transparent; }
+.wm-redesign .wm-item.wm-r2.unread .wm-udot { background: var(--wz-text); }
+@container wmlist (min-width: 600px) {
+  .wm-redesign.wm-compact .wm-r2 .wm-line { display: contents; }
+  .wm-redesign.wm-compact .wm-r2 .wm-meta { order: 3; align-self: center; }
+  .wm-redesign.wm-compact .wm-r2 .wm-meta .wm-when { order: 0; }
+}
+/* In Wizard's one app frame on a phone, Wizard draws Inbox · Sent · Filter above its phone bar (html[data-wm-tabs]):
+ * Mail's own folder and Unread chips go until Filter shows them again, and the list keeps room under its newest mail
+ * for Wizard's bar (its 36 px pill sits 25 px over the window's bottom edge). */
+html[data-wm-tabs] .wm:not(.wm-filters-open) .wm-listpane > .wm-folders,
+html[data-wm-tabs] .wm:not(.wm-filters-open) .wm-listpane > .wm-filter { display: none; }
+html[data-wm-tabs] .wm-list { padding-bottom: 72px; }
+html[data-wm-tabs] .wm-toast { bottom: 76px; }
