@@ -1,9 +1,9 @@
-// wizard-mail issue 52 (Mail's switch list-redesign, off by default): sender pictures in one fixed slot, the time and
-// one white unread dot in a fixed zone on the right whose place is kept on read rows too, and on a phone in Wizard's one
-// app frame (wizard-ux issue 2544, Wizard's switch wizard/app-frame) Inbox / Sent / Filter in Wizard's shared tab bar
-// above its phone bar. Runs the real Wizard phone shell (SHELL_DIR = a wizard-ux checkout that has WizardApp.tabs) with
-// Mail's web/ at /wizard-mail/ over a stand-in API with made-up mail, inside Playwright (no ports): 320, 393 and 412 px,
-// 0 and 34 px bottom safe area, Nebula and Grove; then Mail on its own at desktop widths; then the switch off.
+// wizard-mail issue 52: sender pictures in one fixed slot, the time and one white unread dot in a fixed zone on the
+// right whose place is kept on read rows too, and on a phone in Wizard's one app frame (wizard-ux issue 2544, Wizard's
+// switch wizard/app-frame) Inbox / Sent / Filter in Wizard's shared tab bar above its phone bar. Runs the real Wizard
+// phone shell (SHELL_DIR = a wizard-ux checkout that has WizardApp.tabs) with Mail's web/ at /wizard-mail/ over a
+// stand-in API with made-up mail, inside Playwright (no ports): 320, 393 and 412 px, 0 and 34 px bottom safe area,
+// Nebula and Grove; then Mail on its own at desktop widths.
 // Exit 0 holds, 1 broken, 77 cannot run (no Playwright, or a Wizard without WizardApp.tabs).
 const {createRequire} = require('module');
 const fs = require('fs'), path = require('path');
@@ -25,12 +25,12 @@ function inbox(n) {
     to: [{name: 'Me', email: 'me@example.com'}], subject: i === 3 ? 'A subject line long enough to be cut off at the end of the row on a phone' : `Made-up subject ${i}`,
     snippet: 'A made-up preview line.', date: new Date(now - [5, 90, 900, 3000, 90000, 400000][i % 6] * 60000 - i * 1000).toISOString(), unread: i % 3 !== 1}));
 }
-function stub(on, count) {
+function stub(count) {
   const state = {read: new Set()};
   return async (route, rel) => {
     const json = b => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(b)});
     if (rel === 'api/accounts') return json({sources: [{id: 'imap', name: 'Email', accounts: [{key: 'a1', label: 'Demo', email: 'demo@example.com', mail: true, status: 'active'}]}], needs_attention: []});
-    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: [{id: 'drafts-waiting', on: false}, {id: 'list-redesign', on}]});
+    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: [{id: 'drafts-waiting', on: false}]});
     if (rel.startsWith('api/messages')) {
       const q = new URL('https://x.test/' + rel).searchParams;
       const f = q.get('folder');
@@ -72,8 +72,8 @@ function rowsAligned(tag, M) {
   ok(rows.every(r => r.unread ? r.dotColor === r.text : /rgba\(0, 0, 0, 0\)|transparent/.test(r.dotColor)), `${tag}: the dot shows (text colour) on unread rows only`, rows.slice(0, 3).map(r => [r.unread, r.dotColor, r.text]));
   ok(rows.every(r => r.from.x + r.from.w <= r.when.x + 0.5 && r.when.x + r.when.w <= r.row.x + r.row.w), `${tag}: name, time and dot do not overlap or spill out`);
 }
-async function phone(browser, w, safe, skin, on, count = 6) {
-  const tag = `${w}px safe=${safe} ${skin} switch=${on ? 'on' : 'off'} rows=${count}`;
+async function phone(browser, w, safe, skin, count = 6) {
+  const tag = `${w}px safe=${safe} ${skin} rows=${count}`;
   const ctx = await browser.newContext({viewport: {width: w, height: 852}, isMobile: true, hasTouch: true, deviceScaleFactor: 1});
   await ctx.addInitScript(([app, skin]) => {
     if (window !== top) return;
@@ -81,7 +81,7 @@ async function phone(browser, w, safe, skin, on, count = 6) {
     localStorage.setItem('wos.skin', skin);
     localStorage.setItem('wos.skin-tweaks.v1', JSON.stringify({version: 1, preset: 'none', off: {}, mix: {'wizard/app-frame': true}}));
   }, [APP, skin]);
-  const mail = stub(on, count);
+  const mail = stub(count);
   await ctx.route('https://x.test/**', async route => {
     const pn = decodeURIComponent(new URL(route.request().url()).pathname), rel = route.request().url().split('/wizard-mail/')[1];
     if (pn.startsWith('/wizard-os-home/')) return serveFile(route, path.join(SHELL, pn.slice(16) || 'index.html'));
@@ -108,65 +108,59 @@ async function phone(browser, w, safe, skin, on, count = 6) {
   const S = await p.evaluate(SHELLDOCK), M = await frame.evaluate(PAGE);
   ok(skinNow === skin, `${tag}: skin is ${skin}`, skinNow);
   ok(S && S.title === 'Mail' && !S.titleIcon, `${tag}: one shell title, the word Mail, no icon`, S && [S.title, S.titleIcon]);
-  if (!on) {
-    ok(!S.bar && !M.tabs && M.folders && M.rows.every(r => !r.r2), `${tag}: switch off, Mail's own chips and rows as before, no tabs`, {bar: S.bar, tabs: M.tabs, folders: M.folders});
-  } else {
-    ok(!!S.bar && JSON.stringify(S.tabs.map(t => [t.id, t.label, t.on])) === JSON.stringify([['inbox', 'Inbox', true], ['sent', 'Sent', false], ['filter', 'Filter', false]]), `${tag}: Wizard's tab bar shows Inbox (selected) · Sent · Filter`, S.tabs);
-    ok(agents && S.bar && Math.abs(S.bar.y - agents.y) <= 1 && Math.abs(S.bar.h - agents.h) <= 1 && Math.abs(S.bar.x + S.bar.w - (agents.x + agents.w)) <= 1, `${tag}: the tab bar sits where Agents' Inbox · Sent bar does`, {agents, mail: S.bar});
-    ok(!M.folders && !M.unreadChip && !M.bbar, `${tag}: no bar or chips of Mail's own`, {folders: M.folders, unread: M.unreadChip, bbar: M.bbar});
-    rowsAligned(tag, M);
-    const pic = M.rows.find(r => r.id === 'm1');
-    ok(pic && pic.img && M.rows.filter(r => r.img).length === 1, `${tag}: the sender with a picture shows it, the others their initial in the same slot`);
-    // the newest row (bottom of the phone list) is above Wizard's tab bar once scrolled to the end
-    const newest = M.rows.reduce((a, r) => (r.row.y > a.row.y ? r : a), M.rows[0]);
-    const off = await p.evaluate(() => { const f = [...document.querySelectorAll('.win.app-frame iframe')].pop(); return f ? f.getBoundingClientRect().y : 0; });
-    ok(newest.row.y + newest.row.h + off <= S.bar.y + 0.5, `${tag}: the newest mail is not under the tab bar`, {rowBottom: newest.row.y + newest.row.h + off, bar: S.bar.y});
-    // toggling unread does not move its time: open the newest unread mail (marks it read), go back, measure again
-    const target = M.rows.filter(r => r.unread).pop();
-    if (w === 393 && target) {
-      const before = target.when.x + target.when.w;
-      await frame.locator(`.wm-item[data-id="${target.id}"]`).click(); await p.waitForTimeout(1200);
-      const read = await frame.evaluate(id => !document.querySelector(`.wm-item[data-id="${id}"]`).classList.contains('unread'), target.id);
-      await frame.locator('.wm-back').first().click().catch(() => {}); await p.waitForTimeout(800);
-      const M2 = await frame.evaluate(PAGE), t2 = M2.rows.find(r => r.id === target.id);
-      ok(read && t2 && !t2.unread && Math.abs(t2.when.x + t2.when.w - before) <= 1, `${tag}: reading a mail drops its dot and leaves its time where it was`, {before, after: t2 && t2.when.x + t2.when.w});
-      const S2 = await p.evaluate(SHELLDOCK);
-      ok(S2 && S2.bar, `${tag}: tabs come back after the reader closes`);
-    }
-    if (w === 412 && safe === 0 && count === 6) {
-      await p.locator('.wapp-tabs [data-tab=sent]').click(); await p.waitForTimeout(1500);
-      let s = await p.evaluate(SHELLDOCK), m = await frame.evaluate(PAGE);
-      ok(s.tabs.find(t => t.id === 'sent').on && !s.tabs.find(t => t.id === 'inbox').on && m.folder === 'sent', `${tag}: Sent tab opens Sent and is selected`, s.tabs);
-      rowsAligned(tag + ' Sent', m);
-      await p.locator('.wapp-tabs [data-tab=filter]').click(); await p.waitForTimeout(600);
-      m = await frame.evaluate(PAGE);
-      ok(m.folders, `${tag}: Filter shows Mail's own folder chips`);
-      await frame.locator('.wm-fchip[data-folder=archive]').click(); await p.waitForTimeout(1500);
-      s = await p.evaluate(SHELLDOCK); m = await frame.evaluate(PAGE);
-      ok(m.folder === 'archive' && m.empty && s.tabs.find(t => t.id === 'filter').on && !s.tabs.find(t => t.id === 'inbox').on, `${tag}: picking Archive under Filter shows the empty Archive with Filter selected`, s.tabs);
-      await p.locator('.wapp-tabs [data-tab=inbox]').click(); await p.waitForTimeout(1500);
-      s = await p.evaluate(SHELLDOCK); m = await frame.evaluate(PAGE);
-      ok(m.folder === 'inbox' && !m.folders && s.tabs.find(t => t.id === 'inbox').on, `${tag}: Inbox tab goes back to the Inbox and folds the chips away`);
-    }
+  ok(!!S.bar && JSON.stringify(S.tabs.map(t => [t.id, t.label, t.on])) === JSON.stringify([['inbox', 'Inbox', true], ['sent', 'Sent', false], ['filter', 'Filter', false]]), `${tag}: Wizard's tab bar shows Inbox (selected) · Sent · Filter`, S.tabs);
+  ok(agents && S.bar && Math.abs(S.bar.y - agents.y) <= 1 && Math.abs(S.bar.h - agents.h) <= 1 && Math.abs(S.bar.x + S.bar.w - (agents.x + agents.w)) <= 1, `${tag}: the tab bar sits where Agents' Inbox · Sent bar does`, {agents, mail: S.bar});
+  ok(!M.folders && !M.unreadChip && !M.bbar, `${tag}: no bar or chips of Mail's own`, {folders: M.folders, unread: M.unreadChip, bbar: M.bbar});
+  rowsAligned(tag, M);
+  const pic = M.rows.find(r => r.id === 'm1');
+  ok(pic && pic.img && M.rows.filter(r => r.img).length === 1, `${tag}: the sender with a picture shows it, the others their initial in the same slot`);
+  // the newest row (bottom of the phone list) is above Wizard's tab bar once scrolled to the end
+  const newest = M.rows.reduce((a, r) => (r.row.y > a.row.y ? r : a), M.rows[0]);
+  const off = await p.evaluate(() => { const f = [...document.querySelectorAll('.win.app-frame iframe')].pop(); return f ? f.getBoundingClientRect().y : 0; });
+  ok(newest.row.y + newest.row.h + off <= S.bar.y + 0.5, `${tag}: the newest mail is not under the tab bar`, {rowBottom: newest.row.y + newest.row.h + off, bar: S.bar.y});
+  // toggling unread does not move its time: open the newest unread mail (marks it read), go back, measure again
+  const target = M.rows.filter(r => r.unread).pop();
+  if (w === 393 && target) {
+    const before = target.when.x + target.when.w;
+    await frame.locator(`.wm-item[data-id="${target.id}"]`).click(); await p.waitForTimeout(1200);
+    const read = await frame.evaluate(id => !document.querySelector(`.wm-item[data-id="${id}"]`).classList.contains('unread'), target.id);
+    await frame.locator('.wm-back').first().click().catch(() => {}); await p.waitForTimeout(800);
+    const M2 = await frame.evaluate(PAGE), t2 = M2.rows.find(r => r.id === target.id);
+    ok(read && t2 && !t2.unread && Math.abs(t2.when.x + t2.when.w - before) <= 1, `${tag}: reading a mail drops its dot and leaves its time where it was`, {before, after: t2 && t2.when.x + t2.when.w});
+    const S2 = await p.evaluate(SHELLDOCK);
+    ok(S2 && S2.bar, `${tag}: tabs come back after the reader closes`);
+  }
+  if (w === 412 && safe === 0 && count === 6) {
+    await p.locator('.wapp-tabs [data-tab=sent]').click(); await p.waitForTimeout(1500);
+    let s = await p.evaluate(SHELLDOCK), m = await frame.evaluate(PAGE);
+    ok(s.tabs.find(t => t.id === 'sent').on && !s.tabs.find(t => t.id === 'inbox').on && m.folder === 'sent', `${tag}: Sent tab opens Sent and is selected`, s.tabs);
+    rowsAligned(tag + ' Sent', m);
+    await p.locator('.wapp-tabs [data-tab=filter]').click(); await p.waitForTimeout(600);
+    m = await frame.evaluate(PAGE);
+    ok(m.folders, `${tag}: Filter shows Mail's own folder chips`);
+    await frame.locator('.wm-fchip[data-folder=archive]').click(); await p.waitForTimeout(1500);
+    s = await p.evaluate(SHELLDOCK); m = await frame.evaluate(PAGE);
+    ok(m.folder === 'archive' && m.empty && s.tabs.find(t => t.id === 'filter').on && !s.tabs.find(t => t.id === 'inbox').on, `${tag}: picking Archive under Filter shows the empty Archive with Filter selected`, s.tabs);
+    await p.locator('.wapp-tabs [data-tab=inbox]').click(); await p.waitForTimeout(1500);
+    s = await p.evaluate(SHELLDOCK); m = await frame.evaluate(PAGE);
+    ok(m.folder === 'inbox' && !m.folders && s.tabs.find(t => t.id === 'inbox').on, `${tag}: Inbox tab goes back to the Inbox and folds the chips away`);
   }
   ok(!errs.length, `${tag}: no page errors`, errs.slice(0, 3));
   await ctx.close();
 }
 // Desktop: Wizard draws no app tabs there, so Mail keeps its one navigation (side list, or folder chips in a mid-size
 // window) and the same rows.
-async function desktop(browser, w, on) {
-  const tag = `desktop ${w}px switch=${on ? 'on' : 'off'}`;
+async function desktop(browser, w) {
+  const tag = `desktop ${w}px`;
   const ctx = await browser.newContext({viewport: {width: w, height: 800}});
-  const mail = stub(on, 30);
+  const mail = stub(30);
   await ctx.route('https://x.test/**', route => { const rel = route.request().url().split('/wizard-mail/')[1]; return rel !== undefined ? mail(route, decodeURIComponent(rel)) : route.fulfill({status: 404, body: ''}); });
   const p = await ctx.newPage(), errs = [];
   p.on('pageerror', e => errs.push(e.message));
   await p.goto('https://x.test/wizard-mail/'); await p.waitForTimeout(2500);
   const M = await p.evaluate(PAGE);
-  if (on) {
-    rowsAligned(tag, M);
-    ok(!M.tabs && !M.bbar && (M.side ? !M.folders : M.folders), `${tag}: one navigation of Mail's own, no second bar`, {side: M.side, folders: M.folders});
-  } else ok(M.rows.every(r => !r.r2), `${tag}: switch off, rows as before`);
+  rowsAligned(tag, M);
+  ok(!M.tabs && !M.bbar && (M.side ? !M.folders : M.folders), `${tag}: one navigation of Mail's own, no second bar`, {side: M.side, folders: M.folders});
   ok(!errs.length, `${tag}: no page errors`, errs.slice(0, 3));
   await ctx.close();
 }
@@ -174,12 +168,9 @@ async function desktop(browser, w, on) {
   const browser = await chromium.launch();
   try {
     const quick = process.env.QUICK === '1';  // one phone setup, for a fast local run
-    for (const skin of quick ? ['nebula'] : ['nebula', 'grove']) for (const w of quick ? [393] : [320, 393, 412]) for (const safe of quick ? [0] : [0, 34]) await phone(browser, w, safe, skin, true);
-    if (!quick) await phone(browser, 393, 34, 'nebula', true, 40);   // a long list
-    await phone(browser, 412, 0, 'nebula', !quick ? false : true);
-    if (quick) await phone(browser, 412, 0, 'nebula', false);
-    for (const w of [1280, 900]) await desktop(browser, w, true);
-    await desktop(browser, 1280, false);
+    for (const skin of quick ? ['nebula'] : ['nebula', 'grove']) for (const w of quick ? [393] : [320, 393, 412]) for (const safe of quick ? [0] : [0, 34]) await phone(browser, w, safe, skin);
+    if (!quick) await phone(browser, 393, 34, 'nebula', 40);   // a long list
+    for (const w of quick ? [1280] : [1280, 900]) await desktop(browser, w);
   } catch (e) { fails.push('probe ran: ' + e.message); }
   finally { await browser.close(); }
   for (const s of seen) console.log('ok  ', s);
