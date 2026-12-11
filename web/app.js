@@ -311,7 +311,7 @@
   let switches = [];
   const switchOn = (id) => !!switches.find(x => x.id === id)?.on;
   async function loadSwitches() {
-    const was = switchOn('drafts-waiting'), wasList = redesign();
+    const was = switchOn('drafts-waiting');
     try {
       const r = await fetch('api/switches', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Switch': '1' } });
       if (r.ok) switches = (await r.json()).switches || [];
@@ -319,8 +319,6 @@
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
-    root.classList.toggle('wm-redesign', redesign());
-    if (redesign() !== wasList) { if (state.messages.length) renderList(); syncTabs(); }
   }
   let drafts = { drafts: [], count: 0, more: false }, draftsFor = '';
   function draftCount() { return switchOn('drafts-waiting') && drafts.count ? (drafts.more ? `${drafts.count}+` : String(drafts.count)) : ''; }
@@ -481,35 +479,18 @@
   function item(m, many) {
     const sent = state.folder === 'sent' || state.folder === 'drafts';
     const name = sent ? (m.to && m.to.length ? 'To ' + m.to.map(who).join(', ') : '(no recipient)') : (who(m.from) || '(unknown sender)');
-    const b = el('button', null, 'wm-item' + (m.unread ? ' unread' : '') + (state.open && state.open.id === m.id ? ' on' : ''), { type: 'button', role: 'listitem' });
+    const b = el('button', null, 'wm-item wm-r2' + (m.unread ? ' unread' : '') + (state.open && state.open.id === m.id ? ' on' : ''), { type: 'button', role: 'listitem' });
     b.dataset.id = m.id;
     b.onclick = () => openMessage(m);
     const top = el('span', null, 'wm-line');
-    top.append(el('b', name, 'wm-from'), el('time', when(m.date), 'wm-when', { datetime: m.date || '' }));
+    const whenEl = el('time', when(m.date), 'wm-when', { datetime: m.date || '' });
+    const meta = el('span', null, 'wm-meta');
+    meta.append(whenEl, el('span', '', 'wm-udot', { 'aria-hidden': 'true' }));
+    top.append(el('b', name, 'wm-from'), meta);
     const subj = el('span', m.subject || '(no subject)', 'wm-subj');
     const main = el('span', null, 'wm-itemmain');
     main.append(top, subj);
-    if (redesign()) return redesignedItem(b, m, name, top, main, many);
-    if (previewsOn()) {
-      b.append(el('span', initial(name.replace(/^To /, '')), 'wz-tile wm-avatar', { 'aria-hidden': 'true' }));
-      main.append(el('span', m.snippet || '', 'wm-snip'));
-      if (many) main.append(el('span', m.account_email, 'wm-acct'));
-    } else if (many) b.title = m.account_email || '';
-    b.append(main);
-    if (m.unread) b.append(el('span', '', 'wm-unread', { 'aria-label': 'Unread' }));
-    return b;
-  }
-  // Mail list redesign (issue 52, Mail's switch list-redesign, off by default): every row has the sender's picture in one
-  // fixed slot on the left (the picture the source gives, else the sender's initial in the same slot; never an app or
-  // platform mark), and the time plus one white unread dot sit in a fixed zone at the right of the first line. The dot's
-  // place is kept on read rows too, so every time ends at the same x and marking read or unread never moves it.
-  function redesignedItem(b, m, name, top, main, many) {
-    b.classList.add('wm-r2');
-    const when = top.querySelector('.wm-when');
-    const meta = el('span', null, 'wm-meta');
-    meta.append(when, el('span', '', 'wm-udot', { 'aria-hidden': 'true' }));
-    top.append(meta);
-    b.setAttribute('aria-label', [m.unread ? 'Unread' : '', name, m.subject || '(no subject)', when.textContent].filter(Boolean).join(', '));
+    b.setAttribute('aria-label', [m.unread ? 'Unread' : '', name, m.subject || '(no subject)', whenEl.textContent].filter(Boolean).join(', '));
     if (previewsOn()) {
       main.append(el('span', m.snippet || '', 'wm-snip'));
       if (many) main.append(el('span', m.account_email, 'wm-acct'));
@@ -517,6 +498,10 @@
     b.append(avatar(m, name), main);
     return b;
   }
+  // Mail list rows (issue 52): every row has the sender's picture in one fixed slot on the left (the picture the
+  // source gives, else the sender's initial in the same slot; never an app or platform mark), and the time plus one
+  // white unread dot sit in a fixed zone at the right of the first line. The dot's place is kept on read rows too, so
+  // every time ends at the same x and marking read or unread never moves it.
   // Only a picture the source hands over inline (data:image), so showing a row never fetches anything from outside.
   const AVATAR_PIC = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
   function avatar(m, name) {
@@ -529,10 +514,8 @@
     } else box.textContent = initial(name.replace(/^To /, ''));
     return box;
   }
-  function redesign() { return switchOn('list-redesign'); }
   function readRow(row) {
     row.classList.remove('unread');
-    const dot = row.querySelector('.wm-unread'); if (dot) dot.remove();
     if (row.hasAttribute('aria-label')) row.setAttribute('aria-label', row.getAttribute('aria-label').replace(/^Unread, /, ''));
   }
 
@@ -1260,8 +1243,8 @@
     pending.then(ok => ok === true, () => false).then(ok => { if (gen === frameGen) document.documentElement.toggleAttribute('data-frame-head', want && ok); });
   }
   try { new MutationObserver(() => { syncFrame(); syncTabs(); }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-wz-frame', 'data-wm-tabs'] }); } catch (_) {}
-  // Mail list redesign (issue 52, Mail's switch list-redesign, off by default) in Wizard's one app frame: on a phone Mail
-  // hands Wizard its Inbox, Sent and Filter tabs (WizardApp.tabs), which Wizard draws in its one shared tab bar right
+  // Mail's shared navigation (issue 52) in Wizard's one app frame: on a phone Mail hands Wizard its Inbox, Sent and
+  // Filter tabs (WizardApp.tabs), which Wizard draws in its one shared tab bar right
   // above the phone bar; Mail never draws or places that bar itself. While Wizard shows them, html[data-wm-tabs] hides
   // Mail's own folder and Unread chips (styles.css); Filter shows those same chips again (Drafts, Archive, Trash, Unread),
   // so no second filter system. The tabs step aside while a message, search or sheet is open, so they never cover it.
@@ -1279,11 +1262,9 @@
   function syncTabs() {
     const api = window.WizardApp?.tabs;
     // Opened from its own home-screen icon (wizard-ux issue 2648, Wizard's switch wizard/standalone-app-bottom-navigation, off
-    // by default), Wizard puts these tabs in its bottom bar around the orb, so outside Wizard's one app frame Mail offers
-    // them whatever its own list-redesign switch says. Wizard answers true only while it draws them; otherwise (Wizard's
-    // switch off, an older Wizard, a window in the main Wizard shell) the answer is false and nothing changes here.
-    const framed = document.documentElement.hasAttribute('data-wz-frame');
-    const want = !!api?.set && (framed ? redesign() : true) && phoneSize() && mailAccounts().length > 0
+    // by default), Wizard puts these tabs in its bottom bar around the orb too. Wizard answers true only while it draws
+    // them; otherwise (an older Wizard, a window in the main Wizard shell) the answer is false and nothing changes here.
+    const want = !!api?.set && phoneSize() && mailAccounts().length > 0
       && state.view === 'list' && !state.finding && !document.querySelector('dialog[open], .wc-layer, .wm-viewer');
     const list = want ? tabList() : null;
     const key = JSON.stringify(list); if (key === tabsKey) return; tabsKey = key;
