@@ -158,7 +158,7 @@
     const url = windowUrl(out);
     sheet(first ? `Connect ${src.name}` : 'Finish in the new window', el('p', text, 'muted'), steps, first ? '' : el('div', null, 'wc-spin', { 'aria-hidden': 'true' }),
       actions(link(first ? 'Open the sign-in window ↗' : 'Open the window again ↗', url, first ? 'wz-button' : 'wz-button secondary'),
-        button('Cancel', () => { client(src).api('api/quick/flow/cancel', { flow: out.flow }).catch(() => {}); close(); }, 'wz-button secondary')));
+        button('Cancel', () => { client(src).api('api/quick/flow/cancel', { flow: out.flow }).catch(() => {}); close(); }, 'wz-button dismiss')));
   }
 
   function poll(src, out) {
