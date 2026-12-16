@@ -110,6 +110,10 @@
 .wm-att { list-style: none; padding: 0; margin: var(--wz-space-3, 12px) 0 0; display: flex; flex-wrap: wrap; gap: 6px; }
 .wm-att li { padding: 6px 10px; border-radius: var(--wz-radius-pill, 999px); border: 1px solid var(--line); color: var(--wz-text-secondary); font-size: var(--wz-text-sm, .8125rem); }
 .wz-button.small { padding: 6px 12px; min-height: 0; font-size: var(--wz-text-sm, .8125rem); }
+/* Confirm pairs (wizard-ux#3012): the kit's .dismiss for the standalone page (wizard-ui.css stays the vendored kit copy). */
+.wz-button.dismiss { background: none; color: var(--ink-2); border: 1px solid transparent; }
+.wz-button.dismiss:is(:hover, :active) { background: var(--fill); color: var(--ink); }
+.wz-button.dismiss:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* attachments in the reader (#32): photos as previews the reader's width, other files as chips that save */
 .wm-files { margin-top: var(--wz-space-3, 12px); display: grid; gap: var(--wz-space-2, 8px); }
 .wm-pics { display: grid; gap: var(--wz-space-2, 8px); }
