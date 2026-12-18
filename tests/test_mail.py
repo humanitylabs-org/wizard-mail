@@ -1034,6 +1034,88 @@ class ReaderFrameTests(unittest.TestCase):
         self.assertNotIn('Math.max(120, doc.documentElement.scrollHeight)', frame)
 
 
+class InboxActionsTests(unittest.TestCase):
+    """#64: older mail loads by itself as he scrolls (no Load more), appended without duplicates, and a failed page keeps
+    the loaded mail; the row menu offers the swipes' actions. Runs web/app.js's own code in node."""
+
+    def node(self, code):
+        import shutil
+        node = shutil.which('node')
+        if not node:
+            self.skipTest('node is not installed')
+        out = subprocess.run([node, '-e', code], capture_output=True, text=True, timeout=30)
+        self.assertEqual(out.returncode, 0, out.stderr)
+        return json.loads(out.stdout)
+
+    def test_older_pages_append_without_duplicates_and_failures_keep_the_list(self):
+        js = (ROOT / 'web/app.js').read_text()
+        code = js[js.index('  function listQuery('):js.index('  const olderWatch = ')]
+        got = self.node("""
+const state = { scope: 'all', folder: 'inbox', q: '', unread: false, loading: 1, older: 'idle', olderError: '', cursor: 'c1',
+  messages: [{ account: 'g:a', id: '1' }, { account: 'g:b', id: '1' }] };
+const unreadOnly = () => false, say = () => {}, drawOlder = () => {}, renders = [];
+const renderList = (place, added) => renders.push([place, added.map(m => m.account + '|' + m.id)]);
+let answer, asked = [];
+const api = async path => { asked.push(path); const a = answer; if (a instanceof Error) throw a; return a; };
+CODE
+(async () => {
+  const out = {};
+  answer = { messages: [{ account: 'g:a', id: '1' }, { account: 'g:a', id: '2' }, { account: 'g:a', id: '2' }], cursor: 'c2' };
+  const first = loadOlder(); const second = loadOlder(); await first; await second;
+  out.asked = asked.length; out.cursorSent = /cursor=c1/.test(asked[0]);
+  out.after1 = state.messages.map(messageKey); out.cursor = state.cursor; out.renders = renders.slice();
+  answer = new Error('Google did not answer.');
+  await loadOlder();
+  out.failed = [state.older, state.olderError, state.messages.length, state.cursor];
+  state.older = 'idle'; answer = { messages: [{ account: 'g:b', id: '9' }], cursor: null };
+  const p = loadOlder(); state.loading++; await p;
+  out.stale = [state.messages.length, state.older];
+  state.older = 'idle'; asked = [];
+  await loadOlder(); state.cursor = null; await loadOlder();
+  out.noCursor = asked.length;
+  console.log(JSON.stringify(out));
+})();
+""".replace('CODE', code))
+        self.assertEqual(got['asked'], 1, 'a second scroll while a page loads must not ask again')
+        self.assertTrue(got['cursorSent'])
+        self.assertEqual(got['after1'], ['g:a|1', 'g:b|1', 'g:a|2'])
+        self.assertEqual(got['cursor'], 'c2')
+        self.assertEqual(got['renders'], [['older', ['g:a|2']]])
+        self.assertEqual(got['failed'], ['failed', 'Google did not answer.', 3, 'c2'])
+        self.assertEqual(got['stale'], [3, 'loading'], 'a page for a list that was reloaded meanwhile is dropped')
+        self.assertEqual(got['noCursor'], 1)
+
+    def test_row_menu_offers_the_swipe_actions(self):
+        js = (ROOT / 'web/app.js').read_text()
+        code = js[js.index('  function menuItems(m) {'):js.index('  function closeRowMenu(')]
+        got = self.node("""
+const state = { folder: 'inbox' };
+const canArchive = () => !['archive', 'trash', 'drafts', 'sent'].includes(state.folder);
+const archiveIt = () => {}, toggleRead = () => {};
+CODE
+const out = {};
+for (const f of ['inbox', 'sent', 'drafts']) { state.folder = f; out[f] = [menuItems({ unread: true }).map(x => x[0]), menuItems({ unread: false }).map(x => x[0])]; }
+console.log(JSON.stringify(out));
+""".replace('CODE', code))
+        self.assertEqual(got['inbox'], [['Archive', 'Mark as read'], ['Archive', 'Mark as unread']])
+        self.assertEqual(got['sent'], [['Mark as read'], ['Mark as unread']])
+        self.assertEqual(got['drafts'], [[], []])
+
+    def test_no_load_more_button_and_accounts_fold(self):
+        html = (ROOT / 'web/index.html').read_text()
+        js = (ROOT / 'web/app.js').read_text()
+        self.assertNotIn('Load more', html)
+        self.assertNotIn("button('Load more'", js)
+        code = js[js.index("  const FOLD = "):js.index('  function previewsOn()')]
+        got = self.node("""
+const store = {}; const localStorage = { getItem: k => store[k] ?? null, setItem: (k, v) => { store[k] = v; }, removeItem: k => { delete store[k]; } };
+CODE
+const out = [accountsFolded()]; setAccountsFolded(true); out.push(accountsFolded()); setAccountsFolded(false); out.push(accountsFolded(), Object.keys(store).length);
+console.log(JSON.stringify(out));
+""".replace('CODE', code))
+        self.assertEqual(got, [False, True, False, 0])
+
+
 class ComposerAttachTests(unittest.TestCase):
     """#47: a picked file stayed on "Reading…" for ever (drawFiles called an undefined size()), later files were not
     shown and Save/Send waited for ever. Runs the composer's own attach code in node with two files."""

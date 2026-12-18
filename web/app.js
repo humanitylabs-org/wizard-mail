@@ -9,7 +9,7 @@
   const MARKABLE = new Set(['inbox', 'archive']);
   const UNREADABLE = new Set(['inbox']);
   const FOLDERS = [['inbox', 'Inbox'], ['sent', 'Sent'], ['drafts', 'Drafts'], ['archive', 'Archive'], ['trash', 'Trash']];
-  const state = { accounts: null, scope: 'all', folder: 'inbox', q: '', unread: false, messages: [], cursor: null, open: null, view: 'list', loading: 0, lastLoad: 0, compose: null, shown: '', finding: false };
+  const state = { accounts: null, scope: 'all', folder: 'inbox', q: '', unread: false, messages: [], cursor: null, open: null, view: 'list', loading: 0, older: 'idle', olderError: '', lastLoad: 0, compose: null, shown: '', finding: false };
   // Fixed icons (constant markup, never mail text).
   const ICON = {
     reply: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 8L4 13l6 5M4 13h10a6 6 0 0 1 6 6"/></svg>',
@@ -63,6 +63,9 @@
   // Compact list (Miguel's default): sender, subject, time and the unread dot; Settings brings previews back.
   // Kept on this device only.
   const PREVIEWS = 'wizard-mail.previews';
+  const FOLD = 'wizard-mail.accounts-folded';
+  function accountsFolded() { try { return localStorage.getItem(FOLD) === '1'; } catch (_) { return false; } }
+  function setAccountsFolded(on) { try { if (on) localStorage.setItem(FOLD, '1'); else localStorage.removeItem(FOLD); } catch (_) {} }
   function previewsOn() { try { return localStorage.getItem(PREVIEWS) === '1'; } catch (_) { return false; } }
   function setPreviews(on) {
     try { if (on) localStorage.setItem(PREVIEWS, '1'); else localStorage.removeItem(PREVIEWS); } catch (_) {}
@@ -244,14 +247,28 @@
     const nav = $('.wm-nav-accounts');
     nav.replaceChildren();
     const accounts = mailAccounts();
-    const all = button('All inboxes', () => pickScope('all'), 'wm-navitem' + (state.scope === 'all' ? ' on' : ''));
-    nav.append(all);
+    const all = button('All inboxes', () => pickScope('all'), 'wm-navitem wm-navall' + (state.scope === 'all' ? ' on' : ''));
+    // The account inboxes fold away under All inboxes (issue 64); folding changes only the side list, never what the
+    // list shows, and is remembered on this device. All inboxes always stays.
+    const folded = accountsFolded();
+    const head = el('div', null, 'wm-allrow');
+    head.append(all);
+    if (accounts.length) {
+      const fold = button('', () => { setAccountsFolded(!accountsFolded()); renderSide(); $('.wm-acctfold')?.focus(); }, 'wm-icon wm-acctfold',
+        { 'aria-expanded': String(!folded), 'aria-controls': 'wm-accts', 'aria-label': folded ? 'Show accounts' : 'Hide accounts', title: folded ? 'Show accounts' : 'Hide accounts' });
+      fold.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>';
+      head.append(fold);
+    }
+    nav.append(head);
+    const list = el('div', null, 'wm-accts', { id: 'wm-accts' });
+    list.hidden = folded;
+    nav.append(list);
     for (const a of accounts) {
       const b = button('', () => pickScope(a.key), 'wm-navitem' + (state.scope === a.key ? ' on' : ''));
       const text = el('span', null, 'wm-navtext');
       text.append(el('b', a.label || srcName(a.source)), el('small', a.email));
       b.append(el('span', initial(a.label || srcName(a.source)[0]), 'wm-dot', { 'aria-hidden': 'true' }), text);
-      nav.append(b);
+      list.append(b);
     }
     const folders = $('.wm-nav-folders');
     // Unread sits under Inbox: in the side list as Inbox's own sub-item, in the chip layout as a chip under the Inbox chip.
@@ -400,23 +417,19 @@
   // reading) until the new page arrives; a new folder/account/search starts at the newest mail.
   async function load(fresh, opts = {}) {
     if (!mailAccounts().length) return;
+    if (!fresh) return loadOlder();
     const mine = ++state.loading;
+    state.older = 'idle';
     const same = fresh && state.shown === listKey() && state.messages.length && listEl.querySelector('.wm-item');
-    let place = fresh ? 'keep' : 'older';
-    if (fresh) {
-      state.cursor = null;
-      if (!same) { place = 'newest'; listEl.replaceChildren(el('div', 'Loading…', 'wm-loading')); }
-      else if (opts.toNewest) place = 'newest';
-    }
-    const qs = new URLSearchParams({ account: state.scope, folder: state.folder });
-    if (state.q) qs.set('q', state.q);
-    if (unreadOnly()) qs.set('unread', '1');
-    if (!fresh && state.cursor) qs.set('cursor', state.cursor);
-    if (fresh) loadDrafts();
+    let place = 'keep';
+    state.cursor = null;
+    if (!same) { place = 'newest'; listEl.replaceChildren(el('div', 'Loading…', 'wm-loading')); }
+    else if (opts.toNewest) place = 'newest';
+    loadDrafts();
     try {
-      const v = await api('api/messages?' + qs);
+      const v = await api('api/messages?' + listQuery());
       if (mine !== state.loading) return;
-      state.messages = fresh ? v.messages : state.messages.concat(v.messages);
+      state.messages = v.messages;
       state.cursor = v.cursor;
       state.lastLoad = Date.now();
       state.shown = listKey();
@@ -428,7 +441,59 @@
       listEl.firstChild.append(el('strong', 'Mail did not load'), el('p', e.message), button('Try again', () => load(true), 'wz-button secondary'));
     }
   }
-  // Phone (narrow window): newest at the bottom, like a chat; opens at the newest, Load more sits on top, and new
+  function listQuery(cursor) {
+    const qs = new URLSearchParams({ account: state.scope, folder: state.folder });
+    if (state.q) qs.set('q', state.q);
+    if (unreadOnly()) qs.set('unread', '1');
+    if (cursor) qs.set('cursor', cursor);
+    return qs;
+  }
+  // Older mail loads by itself as he scrolls toward it (issue 64; no Load more button): a marker row at the end of
+  // the list (the top on a phone, where the newest mail is at the bottom) asks for the next page as it comes near.
+  // New rows are added to the same list without duplicates; the place he reads and the open message stay. A page
+  // that fails leaves every loaded row and turns the marker into "Older mail did not load · Try again".
+  const messageKey = m => `${m.account}|${m.id}`;
+  async function loadOlder() {
+    if (!state.cursor || state.older === 'loading') return;
+    const gen = state.loading, cursor = state.cursor;
+    state.older = 'loading';
+    drawOlder();
+    try {
+      const v = await api('api/messages?' + listQuery(cursor));
+      if (gen !== state.loading || cursor !== state.cursor) return;
+      const seen = new Set(state.messages.map(messageKey));
+      const fresh = (v.messages || []).filter(m => { const k = messageKey(m); if (seen.has(k)) return false; seen.add(k); return true; });
+      state.messages = state.messages.concat(fresh);
+      state.cursor = v.cursor;
+      state.older = 'idle';
+      renderList('older', fresh);
+      if (v.errors && v.errors.length) say(`${v.errors[0].email}: ${v.errors[0].message}`);
+    } catch (e) {
+      if (gen !== state.loading || cursor !== state.cursor) return;
+      state.older = 'failed';
+      state.olderError = e.message;
+      drawOlder();
+    }
+  }
+  const olderWatch = new IntersectionObserver(seen => {
+    if (seen.some(x => x.isIntersecting) && state.older === 'idle') loadOlder();
+  }, { root: listEl, rootMargin: '600px 0px' });
+  function olderRow() {
+    olderWatch.disconnect();
+    if (!state.cursor) return null;
+    const row = el('div', null, 'wm-older', { 'aria-live': 'polite' });
+    olderWatch.observe(row);
+    return row;
+  }
+  function drawOlder() {
+    const row = listEl.querySelector('.wm-older');
+    if (!row) return;
+    if (state.older === 'failed') {
+      row.replaceChildren(el('span', 'Older mail did not load', 'wm-olderfail'), button('Try again', () => { state.older = 'idle'; loadOlder(); }, 'wz-button secondary small'));
+      row.title = state.olderError || '';
+    } else row.replaceChildren(el('span', state.older === 'loading' ? 'Loading older mail…' : '', 'wm-olderwait'));
+  }
+  // Phone (narrow window): newest at the bottom, like a chat; opens at the newest, older mail loads at the top, and new
   // mail never moves what he is reading while scrolled up. Wide windows stay newest-first from the top.
   let stick = true, phoneOrder = null;
   function nearEnd() { return listEl.scrollHeight - listEl.scrollTop - listEl.clientHeight < 8; }
@@ -444,12 +509,11 @@
     }
     return best;
   }
-  function renderList(place = 'keep') {
+  function renderList(place = 'keep', added) {
     const phone = phoneSize();
     const flipped = phoneOrder !== null && phoneOrder !== phone;
     const anchor = phone && phoneOrder && ((!stick && place === 'keep') || place === 'older') ? anchorRow() : null;
     phoneOrder = phone;
-    $('.wm-more').hidden = phone || !state.cursor;
     if (!state.messages.length) {
       const empty = el('div', null, 'wz-empty');
       if (unreadOnly() && !state.q) empty.append(el('strong', 'No unread mail'), el('p', 'You have read everything here.'));
@@ -458,15 +522,26 @@
       return;
     }
     const many = mailAccounts().length > 1 && state.scope === 'all';
+    if (!phone && place === 'older' && added && !flipped && listEl.querySelector('.wm-older')) {
+      // wide list: the older page goes under the rows he has, so nothing on screen moves
+      listEl.querySelector('.wm-older').replaceWith(...added.map(m => item(m, many)), ...[olderRow()].filter(Boolean));
+      drawOlder();
+      return;
+    }
     const rows = state.messages.map(m => item(m, many));
+    const more = olderRow();
     if (!phone) {
-      listEl.replaceChildren(...rows);
+      const top = listEl.scrollTop;
+      listEl.replaceChildren(...rows, ...[more].filter(Boolean));
+      drawOlder();
       if (place === 'newest' || flipped) listEl.scrollTop = 0;
+      else listEl.scrollTop = top;
       return;
     }
     rows.reverse();
-    if (state.cursor) rows.unshift(button('Load more', () => load(false), 'wz-button secondary wm-more wm-more-top'));
+    if (more) rows.unshift(more);
     listEl.replaceChildren(...rows);
+    drawOlder();
     if (anchor) {
       const n = listEl.querySelector(`.wm-item[data-id="${CSS.escape(anchor.id)}"]`);
       if (n) { listEl.scrollTop += (n.getBoundingClientRect().top - listEl.getBoundingClientRect().top) - anchor.off; stick = nearEnd(); return; }
@@ -1157,6 +1232,108 @@
   listEl.addEventListener('pointercancel', () => endSwipe(true));
   listEl.addEventListener('click', e => { if (swallowClick) { e.stopPropagation(); e.preventDefault(); swallowClick = false; } }, true);
 
+  // ---------- row menu (issue 64) ----------
+  // Long-press a row (touch), right-click it (mouse) or press the Menu key / Shift+F10 on it (keyboard): a small menu
+  // with Archive (where Archive exists) and Mark as read / unread, the same actions as the swipes, with the same Undo.
+  // Opening or closing the menu changes nothing on the message; a plain tap still opens it.
+  const PRESS_MS = 500;
+  let press = null, rowMenu = null;
+  function menuItems(m) {
+    const out = [];
+    if (canArchive()) out.push(['Archive', () => archiveIt(m)]);
+    if (state.folder !== 'drafts') out.push([m.unread ? 'Mark as read' : 'Mark as unread', () => toggleRead(m)]);
+    return out;
+  }
+  function closeRowMenu(refocus) {
+    if (!rowMenu) return;
+    const { box, row } = rowMenu;
+    rowMenu = null;
+    box.remove();
+    document.removeEventListener('pointerdown', outsideMenu, true);
+    listEl.removeEventListener('scroll', scrollMenu);
+    removeEventListener('resize', scrollMenu);
+    if (refocus && row.isConnected) row.focus();
+  }
+  function outsideMenu(e) {
+    if (!rowMenu || rowMenu.box.contains(e.target)) return;
+    closeRowMenu(false);
+    // a tap that only dismisses the menu does not also open the row under it
+    if (listEl.contains(e.target)) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 400); }
+  }
+  function scrollMenu() { closeRowMenu(false); }
+  function openRowMenu(row, x, y) {
+    closeRowMenu(false);
+    const m = state.messages.find(v => v.id === row.dataset.id);
+    const items = m ? menuItems(m) : [];
+    if (!items.length) return false;
+    const box = el('div', null, 'wm-rowmenu', { role: 'menu', 'aria-label': `Actions for ${m.subject || '(no subject)'}` });
+    for (const [label, fn] of items) {
+      box.append(button(label, () => { closeRowMenu(false); fn(); }, 'wm-rowitem', { role: 'menuitem', tabindex: '-1' }));
+    }
+    box.addEventListener('keydown', e => {
+      const all = [...box.querySelectorAll('[role=menuitem]')], i = all.indexOf(document.activeElement);
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeRowMenu(true); }
+      else if (e.key === 'Tab') { e.preventDefault(); closeRowMenu(true); }
+      else if (e.key === 'ArrowDown') { e.preventDefault(); all[(i + 1) % all.length].focus(); }
+      else if (e.key === 'ArrowUp') { e.preventDefault(); all[(i - 1 + all.length) % all.length].focus(); }
+      else if (e.key === 'Home') { e.preventDefault(); all[0].focus(); }
+      else if (e.key === 'End') { e.preventDefault(); all[all.length - 1].focus(); }
+    });
+    box.addEventListener('contextmenu', e => e.preventDefault());
+    document.body.append(box);
+    rowMenu = { box, row };
+    // where he pressed (or under the row), kept inside the window
+    const r = row.getBoundingClientRect(), w = box.offsetWidth, h = box.offsetHeight;
+    let left = x ?? r.left + 16, top = y ?? r.bottom - 4;
+    left = Math.max(8, Math.min(left, innerWidth - w - 8));
+    if (top + h > innerHeight - 8) top = Math.max(8, (y ?? r.top) - h);
+    box.style.left = left + 'px'; box.style.top = top + 'px';
+    box.querySelector('[role=menuitem]').focus({ preventScroll: true });
+    document.addEventListener('pointerdown', outsideMenu, true);
+    listEl.addEventListener('scroll', scrollMenu, { passive: true });
+    addEventListener('resize', scrollMenu);
+    return true;
+  }
+  listEl.addEventListener('pointerdown', e => {
+    if (e.pointerType === 'mouse') return;
+    const row = e.target.closest('.wm-item');
+    if (!row) return;
+    clearTimeout(press?.timer);
+    press = { row, x: e.clientX, y: e.clientY, pid: e.pointerId, fired: false };
+    press.timer = setTimeout(() => {
+      if (!press || press.row !== row) return;
+      if (swipe && swipe.on) { press = null; return; }
+      swipe = null;   // a long-press is not a swipe
+      press.fired = true;
+      if (openRowMenu(row, press.x, press.y)) { try { navigator.vibrate?.(8); } catch (_) {} }
+    }, PRESS_MS);
+  });
+  listEl.addEventListener('pointermove', e => {
+    if (press && !press.fired && e.pointerId === press.pid && Math.hypot(e.clientX - press.x, e.clientY - press.y) > 10) { clearTimeout(press.timer); press = null; }
+  });
+  const endPress = () => {
+    if (!press) return;
+    clearTimeout(press.timer);
+    if (press.fired) { swallowClick = true; setTimeout(() => { swallowClick = false; }, 400); }
+    press = null;
+  };
+  listEl.addEventListener('pointerup', endPress);
+  listEl.addEventListener('pointercancel', endPress);
+  listEl.addEventListener('contextmenu', e => {
+    const row = e.target.closest('.wm-item');
+    if (!row) return;
+    if (press && press.fired || rowMenu && rowMenu.row === row && e.button !== 2) { e.preventDefault(); return; }
+    if (press) { clearTimeout(press.timer); press.fired = true; swipe = null; }   // the browser's own long-press came first
+    const keyboard = e.button !== 2 && !e.clientX && !e.clientY;
+    if (openRowMenu(row, keyboard ? null : e.clientX, keyboard ? null : e.clientY)) e.preventDefault();
+  });
+  listEl.addEventListener('keydown', e => {
+    const row = e.target.closest?.('.wm-item');
+    if (!row || !(e.key === 'ContextMenu' || (e.key === 'F10' && e.shiftKey))) return;
+    e.preventDefault();
+    openRowMenu(row, null, null);
+  });
+
   // Pull the list down from its top to refresh (touch).
   const pull = $('.wm-pull');
   const PULL_AT = 64;
@@ -1222,7 +1399,6 @@
     else if (name === 'refresh') refresh(false);
     else if (name === 'find') find();
     else if (name === 'unfind') unfind();
-    else if (name === 'more') load(false);
     else if (name === 'markall') markAll();
     else if (name === 'unread') toggleUnread();
   });
