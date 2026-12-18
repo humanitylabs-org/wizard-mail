@@ -85,7 +85,6 @@
 .wm-snip { color: var(--wz-text-muted); font-size: var(--wz-text-sm, .8125rem); overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; line-clamp: 2; }
 .wm-acct { color: var(--wz-text-muted); font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .wm-item.unread .wm-from, .wm-item.unread .wm-subj { font-weight: 700; color: var(--wz-text); }
-.wm-more { margin: 0 var(--pad) var(--pad); }
 .wm-loading { padding: var(--wz-space-5, 24px); color: var(--wz-text-muted); text-align: center; }
 
 /* reader */
@@ -313,7 +312,6 @@ html.wz-hosted .wc-layer { background: var(--wz-panel, color-mix(in srgb, var(--
 .wm-bsearch .wz-field { flex: 1; min-width: 0; }
 .wm-bsearch[hidden] { display: none !important; }
 .wm-bbar.wm-finding .wm-bcells { display: none; }
-.wm-more-top { display: block; margin: 4px auto 8px; }
 
 @container wmroot (max-width: 599px) {
   .wm { --wm-bb: 60px; }
@@ -334,16 +332,16 @@ html.wz-hosted .wc-layer { background: var(--wz-panel, color-mix(in srgb, var(--
     background: var(--wz-panel, color-mix(in srgb, var(--wz-text) 10%, var(--wz-base))); }
   .wm-reader .wm-dup { display: none; }
   .wm-ractions:not(:has(> :not(.wm-dup))) { display: none; }
-  .wm-toast { bottom: calc(var(--wm-bb) + 12px); }
+  .wm-toast { bottom: calc(var(--wm-bb, 60px) + 12px); }  /* the toast sits outside .wm, where --wm-bb is set */
   html[data-presentation="immersive"] .wm-list { padding-bottom: var(--wz-space-2, 8px); }
-  html[data-presentation="immersive"] .wm-toast { bottom: calc(var(--wm-bb) + 52px); }
+  html[data-presentation="immersive"] .wm-toast { bottom: calc(var(--wm-bb, 60px) + 52px); }
 }
 html[data-presentation="immersive"] .wm-bbar, html[data-presentation="immersive"] .wm-rbb { padding-bottom: calc(8px + 40px + env(safe-area-inset-bottom)); }
 
 /* thumb-sized targets on touch screens */
 @media (pointer: coarse) {
   .wm-icon { min-width: 44px; min-height: 44px; justify-content: center; }
-  .wz-chip.wm-fchip, .wz-chip.wm-unreadf, .wz-chip.wm-scope, .wm-ractions .wz-chip, .wz-button.wm-markall, .wm-rbar .wz-button, .wz-button.wm-more, .wm-banner .wz-button, .wm-imgnote .wz-button { min-height: 44px; }
+  .wz-chip.wm-fchip, .wz-chip.wm-unreadf, .wz-chip.wm-scope, .wm-ractions .wz-chip, .wz-button.wm-markall, .wm-rbar .wz-button, .wm-banner .wz-button, .wm-imgnote .wz-button { min-height: 44px; }
   .wm-narrow .wm-rbar .wz-button { min-height: 44px; }
   .wm-item { min-height: 52px; }
   .wz-chip.wm-attach, .wz-chip.wm-cfile { min-height: 44px; }
@@ -410,3 +408,23 @@ html[data-wm-tabs] .wm:not(.wm-filters-open) .wm-listpane > .wm-folders,
 html[data-wm-tabs] .wm:not(.wm-filters-open) .wm-listpane > .wm-filter { display: none; }
 html[data-wm-tabs] .wm-list { padding-bottom: 72px; }
 html[data-wm-tabs] .wm-toast { bottom: 76px; }
+
+/* Issue 64: row menu (long-press, right-click, Menu key), folding account list, older mail as you scroll */
+.wm-rowmenu { position: fixed; z-index: 50; min-width: 180px; padding: 4px; display: flex; flex-direction: column; gap: 2px;
+  background: var(--wz-panel, color-mix(in srgb, var(--wz-text) 8%, var(--wz-base))); border: 1px solid var(--line); border-radius: var(--wz-radius-md, 12px);
+  box-shadow: 0 8px 28px color-mix(in srgb, #000 28%, transparent); }
+.wm-rowitem { display: block; width: 100%; text-align: left; padding: 9px 12px; border: 0; border-radius: var(--wz-radius-sm, 8px); background: none;
+  color: var(--wz-text); font: inherit; cursor: pointer; }
+.wm-rowitem:hover, .wm-rowitem:focus-visible { background: color-mix(in srgb, var(--wz-text) 10%, transparent); outline: none; }
+@media (pointer: coarse) { .wm-rowitem { min-height: 44px; } .wm-item { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; } }
+.wm-allrow { display: flex; align-items: center; gap: 2px; }
+.wm-allrow .wm-navall { flex: 1; min-width: 0; }
+.wm-acctfold { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--wz-radius-sm, 8px);
+  background: none; color: var(--wz-text-muted); cursor: pointer; }
+.wm-acctfold:hover { background: color-mix(in srgb, var(--wz-text) 6%, transparent); color: var(--wz-text); }
+.wm-acctfold svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+.wm-acctfold[aria-expanded="false"] svg { transform: rotate(-90deg); }
+.wm-accts { display: flex; flex-direction: column; gap: 2px; }
+.wm-accts[hidden] { display: none; }
+.wm-older { min-height: 44px; display: flex; align-items: center; justify-content: center; gap: var(--wz-space-3, 12px); padding: 8px; color: var(--wz-text-muted);
+  font-size: var(--wz-text-sm, .8125rem); }
