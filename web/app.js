@@ -194,8 +194,7 @@
       if (backToSettings) openSettings();
     };
   }
-  // ---------- IMAP accounts (wizard-mail#75, switch imap-accounts): any mailbox with a server name and password ----------
-  function imapOn() { return !!(state.accounts && state.accounts.sources.some(s => s.id === 'imap' && s.available)); }
+  // ---------- IMAP accounts (wizard-mail#75; on for everyone since 0.21.0): any mailbox with a server name and password ----------
   function imapSheet(backToSettings) {
     const form = el('form', null, 'wm-compose wm-imapform', { autocomplete: 'off' });
     const field = (label, input) => { const w = el('label', null, 'wm-cfield'); w.append(el('span', label), input); return w; };
@@ -239,7 +238,7 @@
     if (source === 'imap') return imapSheet(backToSettings);
     if (connectHere() && (source === 'google' || source === 'connected')) return hereSheet(backToSettings);
     if (connectedOn() && (source === 'google' || source === 'connected')) return connectedSheet();
-    window.WizardConnect.open({ purpose: 'mail', source, available: available(), more: imapOn() ? [imapRow(backToSettings)] : undefined, instead: connectHere() ? { google: () => hereSheet(backToSettings) } : connectedOn() ? { google: connectedSheet } : undefined, onDone: async result => {
+    window.WizardConnect.open({ purpose: 'mail', source, available: available(), more: [imapRow(backToSettings)], instead: connectHere() ? { google: () => hereSheet(backToSettings) } : connectedOn() ? { google: connectedSheet } : undefined, onDone: async result => {
       if (result && result.email) say(`Connected ${result.email}.`);
       if (await loadAccounts().catch(() => false)) load(true);
       if (backToSettings) openSettings();

@@ -1,4 +1,4 @@
-"""IMAP accounts in Mail (wizard-mail#75, switch `imap-accounts`, off by default).
+"""IMAP accounts in Mail (wizard-mail#75; on for everyone since 0.21.0).
 
 An owner connects any mailbox that speaks IMAP (server, port, user name, password) without moving to Google or
 Microsoft. Mail itself is the source for these accounts: `ImapSource` answers the same contract tools the Google and
@@ -31,7 +31,6 @@ from pathlib import Path
 from sources import EMAIL, MailError, Source
 
 SOURCE_ID = 'imap'
-SWITCH = 'imap-accounts'
 TIMEOUT = 25
 FOLDERS_TTL = 600
 MAX_FETCH = 30 * 1024 * 1024
@@ -374,16 +373,13 @@ def _text(part):
 
 
 class ImapSource(Source):
-    """Mail's own source for IMAP accounts: the contract tools, answered over IMAP. Listed only while on()."""
+    """Mail's own source for IMAP accounts: the contract tools, answered over IMAP."""
 
     TOOLS = ['mail_search', 'mail_get', 'mail_update', 'mail_draft', 'mail_attachment']
 
-    def __init__(self, accounts, on=None, connector=connect):
+    def __init__(self, accounts, connector=connect):
         self.id, self.base, self.timeout, self.grants = SOURCE_ID, 'imap:', TIMEOUT, None
-        self.accounts, self.on, self.connector = accounts, on or (lambda: False), connector
-
-    def live(self):
-        return bool(self.on())
+        self.accounts, self.connector = accounts, connector
 
     def session(self, address):
         entry = self.accounts.get(str(address or '').lower())
@@ -392,8 +388,6 @@ class ImapSource(Source):
         return Session(entry, self.connector)
 
     def call(self, method, path, body=None, caller=None, timeout=None, limit=None):
-        if not self.live():
-            raise MailError(404, 'not_found', 'Not found.')
         if method == 'GET' and path == '/v1/status':
             return {'accounts': [{'email': a['email'], 'label': a.get('label') or '', 'status': 'active', 'via': 'imap',
                                   'services': ['mail']} for a in self.accounts.all().values()],
