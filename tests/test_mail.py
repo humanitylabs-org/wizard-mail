@@ -621,7 +621,9 @@ class HttpTests(Base):
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
-                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11'])])
+                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
+                          ('quiet-newsletters', False, ['humanitylabs-org/wizard-mail#67'])])
+        self.assertEqual(doc['switches'][1]['reason'], 'preference')
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)
         self.assertEqual((status, doc['switches'][0]['on']), (200, True))
@@ -999,6 +1001,43 @@ class AgentInboxTests(unittest.TestCase):
         self.svc.status = 201
         self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 2})  # both tried again, oldest first
         self.assertEqual([e['source']['item'][-1] for e in self.svc.events], ['a', 'b'])
+
+    def news(self, mid, subject, email='anna@example.com', labels=(), snippet='Read online'):
+        m = self.msg(mid, subject=subject, snippet=snippet)
+        m['from'] = {'name': 'Sender', 'email': email}
+        m['labels'] = ['UNREAD', 'INBOX', *labels]
+        return m
+
+    def test_quiet_newsletters_keeps_routine_mail_out_and_alerts_in(self):
+        """wizard-mail#67: with quiet-newsletters on, routine newsletters stay in Mail; personal, account and
+        security mail still reaches the agent. Off (the default): every new mail is posted as before."""
+        on = [False]
+        self.w.quiet_newsletters = lambda: on[0]
+        self.w.check()
+        mail = [self.news('promo', 'Black Friday: 40% off today', 'deals@shop.example', ['CATEGORY_PROMOTIONS']),
+                self.news('social', 'Anna liked your photo', 'notify@social.example', ['CATEGORY_SOCIAL']),
+                self.news('sub', 'The weekly roundup', 'writer@substack.com'),
+                self.news('nl', 'December newsletter', 'newsletter@club.example', ['CATEGORY_UPDATES']),
+                self.news('sec', 'Security alert: new sign-in on Mac', 'no-reply@accounts.google.com', ['CATEGORY_UPDATES']),
+                self.news('code', 'Your verification code is 123456', 'news@bank.example', ['CATEGORY_PROMOTIONS']),
+                self.news('pay', 'Your payment failed', 'billing@service.example', ['CATEGORY_PROMOTIONS'],
+                          'We could not charge your card'),
+                self.news('friend', 'Dinner on Friday?', 'anna@example.com', ['CATEGORY_PERSONAL'])]
+        self.assertEqual([self.ai.is_routine(m) for m in mail], [True, True, True, True, False, False, False, False])
+        on[0] = True
+        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 4, 'quiet': 4})
+        self.assertEqual(sorted(e['source']['item'].rsplit(':', 1)[1] for e in self.svc.events), ['code', 'friend', 'pay', 'sec'])
+        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 0})  # a quieted newsletter is not posted later either
+        on[0] = False
+        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 0})
+        self.news('promo2', 'Spring sale ends Sunday', 'offers@shop.example', ['CATEGORY_PROMOTIONS'])
+        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 1})  # switch off: posted exactly as before
+
+    def test_quiet_newsletters_unreadable_switch_is_off(self):
+        self.w.quiet_newsletters = lambda: 1 / 0
+        self.w.check()
+        self.news('promo', 'Big sale', 'deals@shop.example', ['CATEGORY_PROMOTIONS'])
+        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 1})
 
     def test_unreachable_service_and_old_mail(self):
         self.w.check()

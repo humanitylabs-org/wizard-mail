@@ -7,6 +7,9 @@ Alerts and what waits for the next sweep. Only the subject, the sender and a sho
 - New means: unread in an inbox and first seen after the watcher's first check. That first check takes the mail
   already waiting as seen (no flood of old mail); mail older than MAX_AGE_S is never posted.
 - The same message posted again is the same record at the Service (source app + item), so a retry is safe.
+- Quiet newsletters (switch `quiet-newsletters`, off by default; wizard-mail#67): routine newsletters (Gmail's
+  Promotions, Social and Forums tabs, or a bulk sender or subject) stay in Mail and are not posted. Mail that reads as
+  an account or security notice (sign-in, password, code, failed payment, fraud) is always posted.
 - 404 (the owner's `wizard/agent-inbox` switch is off), a refusal or an unreachable Service: post nothing more
   until the next check; the unposted mail is tried again then.
 Stdlib only.
@@ -33,6 +36,37 @@ PAYMENT_FAILED = re.compile(
     r'payment\s+(?:has\s+|was\s+)?(?:failed|declined|unsuccessful|could\s+not\s+be\s+processed)|failed\s+payment|'
     r'payment\s+failure|card\s+(?:was\s+|has\s+been\s+)?declined|unable\s+to\s+(?:process|charge)\s+your\s+(?:payment|card)',
     re.IGNORECASE)
+
+# Quiet newsletters (wizard-mail#67): what counts as a routine newsletter, and what is never quieted.
+ROUTINE_LABELS = {'CATEGORY_PROMOTIONS', 'CATEGORY_SOCIAL', 'CATEGORY_FORUMS'}
+BULK_LOCAL = re.compile(r'^(?:newsletters?|news|digest|weekly|daily|marketing|promo(?:tions?)?|offers?|deals|'
+                        r'specials|community|events|webinars?|mailer)(?:[._+-].*)?$', re.IGNORECASE)
+BULK_DOMAIN = re.compile(r'(?:^|\.)(?:substack\.com|beehiiv\.com|mailchimp\.com|mcsv\.net|mcdlv\.net|list-manage\.com|'
+                         r'convertkit\.com|ck\.page|kit\.com|mailerlite\.com|sendinblue\.com|brevo\.com|klaviyomail\.com|'
+                         r'e\.medium\.com)$|^(?:news|newsletters?)\.[a-z0-9-]+\.[a-z.]+$', re.IGNORECASE)
+BULK_SUBJECT = re.compile(r'\b(?:newsletter|digest|weekly (?:roundup|recap|update)|this week in|issue (?:#|no\.? ?)\d+|'
+                          r'unsubscribe|% off|sale ends|limited time)\b', re.IGNORECASE)
+ALWAYS_POST = re.compile(
+    r'\b(?:security|sign[- ]?in|signed in|log[- ]?in|logged in|password|passcode|verif\w*|one[- ]time|2fa|two[- ]factor|'
+    r'2-step|(?:your|security|login|sign[- ]in|access|confirmation) code|otp|fraud\w*|suspicious|unusual activity|'
+    r'new device|locked|suspended|compromised|unauthori[sz]ed|'
+    r'account (?:alert|notice|access|recovery|change|update|deleted|closed|disabled))\b', re.IGNORECASE)
+
+
+def is_routine(m):
+    """True for a routine newsletter Mail keeps to itself when quiet-newsletters is on (wizard-mail#67). Account,
+    security and payment notices are never routine, whatever tab or sender they come from."""
+    sender = m.get('from') if isinstance(m.get('from'), dict) else {}
+    subject, snippet = _clip(m.get('subject'), 300), _clip(m.get('snippet') or m.get('preview'), SNIPPET_MAX)
+    text = f'{subject}\n{snippet}'
+    if ALWAYS_POST.search(text) or PAYMENT_FAILED.search(text):
+        return False
+    labels = {str(x).upper() for x in m.get('labels') or [] if isinstance(x, str)}
+    if labels & ROUTINE_LABELS:
+        return True
+    email = _clip(sender.get('email'), 200).lower()
+    local, _, domain = email.rpartition('@')
+    return bool((local and BULK_LOCAL.match(local)) or (domain and BULK_DOMAIN.search(domain)) or BULK_SUBJECT.search(subject))
 
 
 def _clip(value, limit):
@@ -64,8 +98,10 @@ def event_for(m):
 
 
 class Watcher:
-    def __init__(self, mailbox, data_dir, service=DEFAULT_SERVICE, token='', clock=time.time, post=None):
+    def __init__(self, mailbox, data_dir, service=DEFAULT_SERVICE, token='', clock=time.time, post=None,
+                 quiet_newsletters=None):
         self.mailbox, self.clock = mailbox, clock
+        self.quiet_newsletters = quiet_newsletters or (lambda: False)  # the owner's quiet-newsletters switch
         self.path = Path(data_dir) / STATE_FILE
         self.url = (service or DEFAULT_SERVICE).rstrip('/') + EVENTS_PATH
         self.token = token
@@ -122,8 +158,12 @@ class Watcher:
                 self._save(state)
                 self.last = {'state': 'armed', 'waiting': len(messages)}
                 return self.last
-            posted, paused = 0, None
+            posted, quiet, paused = 0, 0, None
             now = self.clock()
+            try:
+                hush = self.quiet_newsletters() is True
+            except Exception:  # noqa: BLE001 - an unreadable switch is off
+                hush = False
             for m in reversed(messages):  # oldest first
                 key = message_key(m)
                 if key in seen:
@@ -132,6 +172,12 @@ class Watcher:
                 if at is not None and now - at > MAX_AGE_S:
                     state['seen'].append(key)
                     seen.add(key)
+                    continue
+                if hush and is_routine(m):
+                    # A routine newsletter stays in Mail: handled, never posted (also not later with the switch off).
+                    state['seen'].append(key)
+                    seen.add(key)
+                    quiet += 1
                     continue
                 status = self.post(event_for(m))
                 if 200 <= status < 300 or status in (400, 413, 422):
@@ -143,7 +189,8 @@ class Watcher:
                 paused = 'agent_inbox_off' if status == 404 else 'unreachable' if status == 0 else f'refused_{status}'
                 break  # post nothing more until the next check
             self._save(state)
-            self.last = {'state': 'paused' if paused else 'ok', 'posted': posted, **({'reason': paused} if paused else {})}
+            self.last = {'state': 'paused' if paused else 'ok', 'posted': posted, **({'quiet': quiet} if quiet else {}),
+                         **({'reason': paused} if paused else {})}
             return self.last
 
     def run(self, every=CHECK_S, stop=None):
