@@ -613,7 +613,7 @@
   },
   "/api/imap": {
    "get": {
-    "summary": "IMAP accounts on this Wizard (switch imap-accounts, wizard-mail#75). Owner only; never the password.",
+    "summary": "IMAP accounts on this Wizard (wizard-mail#75). Owner only; never the password.",
     "parameters": [
      {
       "name": "X-Wizard-Request",
@@ -633,7 +633,7 @@
       "description": "{accounts:[{email,label,host,port,security,username}]}"
      },
      "4XX": {
-      "description": "{error:{code,message}}; 404 while the imap-accounts switch is off"
+      "description": "{error:{code,message}}"
      }
     }
    }
@@ -704,7 +704,7 @@
       "description": "{account, key}"
      },
      "4XX": {
-      "description": "{error:{code,message}}; 404 while the imap-accounts switch is off"
+      "description": "{error:{code,message}}"
      }
     }
    }
@@ -749,7 +749,7 @@
       "description": "{removed:true}"
      },
      "4XX": {
-      "description": "{error:{code,message}}; 404 while the imap-accounts switch is off"
+      "description": "{error:{code,message}}"
      }
     }
    }

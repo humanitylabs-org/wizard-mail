@@ -617,18 +617,21 @@ class HttpTests(Base):
     def test_retired_switch_states_are_cleared(self):
         path = self.app.config.data_dir / 'switches.json'
         path.write_text(json.dumps({'agent-inbox-events': False, 'connect-gmail-in-mail': False, 'on-box-store': False,
-                                     'list-redesign': False, 'quiet-newsletters': True, 'drafts-waiting': True}))
+                                     'list-redesign': False, 'quiet-newsletters': True, 'imap-accounts': True, 'drafts-waiting': True}))
         server.clear_retired_switches(self.app.config)
         self.assertEqual(json.loads(path.read_text()), {'drafts-waiting': True})
+
+    def test_imap_accounts_is_on_with_no_switch(self):
+        # wizard-mail#75: IMAP accounts ship on for everyone; the switch imap-accounts is gone.
+        sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
+        self.assertEqual(self.req('POST', '/api/switches', {'id': 'imap-accounts', 'on': False}, headers=sw)[0], 404)
 
     def test_switches_contract(self):
         sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
-                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
-                          ('imap-accounts', False, ['humanitylabs-org/wizard-mail#75'])])
-        self.assertEqual(doc['switches'][1]['reason'], 'experimental')
+                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11'])])
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)
         self.assertEqual((status, doc['switches'][0]['on']), (200, True))

@@ -1,4 +1,4 @@
-"""IMAP accounts (wizard-mail#75, switch imap-accounts): Mail's own IMAP source, its owner routes and its limits.
+"""IMAP accounts (wizard-mail#75; on for everyone since 0.21.0): Mail's own IMAP source, its owner routes and its limits.
 A fake imaplib session stands in for the server; the real flow was tried against a TLS IMAP server too."""
 import base64
 import email
@@ -150,8 +150,7 @@ class Base(unittest.TestCase):
         self.accounts = imap.Accounts(self.data)
         self.entry = imap.clean({'email': 'Me@Example.org', 'host': 'imap.example.org', 'password': 'secret-pw'})
         self.accounts.put(self.entry)
-        self.on = True
-        self.src = imap.ImapSource(self.accounts, on=lambda: self.on, connector=self.connector)
+        self.src = imap.ImapSource(self.accounts, connector=self.connector)
 
     def connector(self, entry):
         conn = FakeImap(self.world, entry)
@@ -286,16 +285,11 @@ class ImapSourceTests(Base):
             self.tool('mail_send', caller='agent:main', draft_id='drafts.7.1')
         self.assertEqual((agent.exception.status, agent.exception.code), (403, 'agent_send_refused'))
 
-    def test_switch_off_hides_the_source(self):
+    def test_the_source_is_always_listed(self):
         box = sources.Mailbox({}, connected_on=lambda: False)
         box.sources['imap'] = self.src
         self.assertEqual([s['id'] for s in box.accounts()['sources']], ['imap'])
         self.assertEqual([m['subject'] for m in box.list('imap:me@example.org', caller=sources.OWNER)['messages']][:1], ['Neue Öffnungszeiten'])
-        self.on = False
-        box._changed()
-        self.assertEqual(box.accounts()['sources'], [])
-        with self.assertRaises(sources.MailError):
-            box.list('imap:me@example.org', caller=sources.OWNER)
         self.assertNotIn('imap', sources.parse_sources('imap=http://evil.example'))
 
     def test_all_inboxes_keeps_the_store_and_merges_imap(self):
@@ -373,17 +367,13 @@ class ImapRouteTests(Base):
         conn.close()
         return out
 
-    def switch(self, on):
-        return self.req('POST', '/api/switches', {'id': 'imap-accounts', 'on': on}, {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'})
-
-    def test_off_by_default_nothing_changes(self):
-        self.assertNotIn('imap', [s['id'] for s in self.req('GET', '/api/accounts')[1]['sources']])
-        self.assertEqual(self.req('GET', '/api/imap')[0], 404)
-        self.assertEqual(self.req('POST', '/api/imap/add', {'email': 'a@b.cd', 'host': 'imap.b.cd', 'password': 'p'})[0], 404)
+    def test_imap_source_is_listed_with_no_switch(self):
+        # wizard-mail#75: IMAP accounts ship on for everyone; there is no imap-accounts switch any more.
+        self.assertIn('imap', [s['id'] for s in self.req('GET', '/api/accounts')[1]['sources']])
+        self.assertEqual(self.req('GET', '/api/imap')[0], 200)
 
     def test_add_list_use_remove(self):
         self.accounts.remove('me@example.org')
-        self.assertEqual(self.switch(True)[0], 200)
         status, out = self.req('POST', '/api/imap/add', {'email': 'me@example.org', 'host': 'imap.example.org', 'password': 'wrong'})
         self.assertEqual((status, out['error']['code']), (409, 'imap_login_failed'))
         self.assertEqual(self.accounts.all(), {})   # a refused login saves nothing
@@ -402,7 +392,6 @@ class ImapRouteTests(Base):
         self.assertFalse(self.accounts.all())
 
     def test_agents_draft_but_never_send_or_add(self):
-        self.switch(True)
         out = server.rpc(self.app, {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
             'name': 'mail_draft', 'arguments': {'account': 'imap:me@example.org', 'reply_to_id': 'inbox.7.1', 'body': 'ok'}}}, 'agent:main')
         self.assertFalse(out['result']['isError'])

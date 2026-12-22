@@ -363,7 +363,7 @@ class Mailbox:
                 'needs_attention': [a for s in found for a in s['accounts'] if a['status'] != 'active']}
 
     def _live(self):
-        """The sources in use now: Connected accounts only while its switch is on, IMAP accounts while theirs is (#75)."""
+        """The sources in use now: Connected accounts only while its switch is on; IMAP accounts are always included."""
         on = self.connected_on()
         return {sid: s for sid, s in self.sources.items() if (sid != CONNECTED or on) and getattr(s, 'live', lambda: True)()}
 
