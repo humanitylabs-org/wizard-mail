@@ -287,7 +287,8 @@ class Session:
         name = self.folders().get(fkey)
         if not name and create and fkey == 'drafts':
             name = 'Drafts'
-            self.conn.create(_quote(name))
+            if self.conn.create(_quote(name))[0] != 'OK':
+                raise MailError(502, 'source_error', 'This mailbox has no Drafts folder and Mail could not make one.', source=SOURCE_ID)
             with self.cache_lock:
                 self.folder_cache.pop(self.entry['email'], None)
         if not name:

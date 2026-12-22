@@ -263,6 +263,39 @@ class ImapSourceTests(Base):
             box.list('imap:me@example.org', caller=sources.OWNER)
         self.assertNotIn('imap', sources.parse_sources('imap=http://evil.example'))
 
+    def test_all_inboxes_keeps_the_store_and_merges_imap(self):
+        class Google(sources.Source):
+            def __init__(self):
+                super().__init__('google', 'http://127.0.0.1:9')
+
+            def call(self, method, path, body=None, caller=None, timeout=None, limit=None):
+                if path == '/v1/status':
+                    return {'accounts': [{'email': 'g@gmail.com', 'status': 'active', 'services': ['gmail']}]}
+                raise AssertionError('the store answers Google lists, never the provider: ' + path)
+
+        class View:
+            asked = []
+
+            def list(self, keys, folder, position, limit, unread):
+                self.asked.append(keys)
+                return [('google:g@gmail.com', {'id': 'g1', 'subject': 'From the store', 'date': '2026-12-22T10:00:00+00:00'})], 1
+
+            def nudge(self):
+                pass
+        box = sources.Mailbox({'google': Google()}, connected_on=lambda: False)
+        box.sources['imap'] = self.src
+        box.store_view = View()
+        page = box.list('all', caller=sources.OWNER, limit=2)
+        self.assertEqual(View.asked, [['google:g@gmail.com']])   # IMAP keys never go to the store
+        self.assertTrue(page['store'])
+        self.assertEqual([m['subject'] for m in page['messages']], ['From the store', 'Neue Öffnungszeiten', 'Invoice 2291'])
+        self.assertEqual(set(sources._cursor_in(page['cursor'])), {sources.STORE_CURSOR, 'imap:me@example.org'})
+        nxt = box.list('all', cursor=page['cursor'], caller=sources.OWNER, limit=2)
+        self.assertEqual([m['subject'] for m in nxt['messages']], ['From the store', 'Lunch on Friday'])
+        # The store's pages ran out first: the IMAP account goes on alone, straight from its server.
+        only = sources._cursor_out({'imap:me@example.org': '2'})
+        self.assertEqual([m['subject'] for m in box.list('all', cursor=only, caller=sources.OWNER)['messages']], ['Lunch on Friday'])
+
     def test_store_sync_leaves_imap_accounts_alone(self):
         box = sources.Mailbox({}, connected_on=lambda: False)
         box.sources['imap'] = self.src
