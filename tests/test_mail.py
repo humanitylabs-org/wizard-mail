@@ -609,10 +609,15 @@ class HttpTests(Base):
         sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'list-redesign', 'on': False}, headers=sw)[0], 404)
 
+    def test_quiet_newsletters_is_on_with_no_switch(self):
+        # wizard-mail#67: keeping newsletters out of Chats ships on for everyone; the switch quiet-newsletters is gone.
+        sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
+        self.assertEqual(self.req('POST', '/api/switches', {'id': 'quiet-newsletters', 'on': False}, headers=sw)[0], 404)
+
     def test_retired_switch_states_are_cleared(self):
         path = self.app.config.data_dir / 'switches.json'
         path.write_text(json.dumps({'agent-inbox-events': False, 'connect-gmail-in-mail': False, 'on-box-store': False,
-                                     'list-redesign': False, 'drafts-waiting': True}))
+                                     'list-redesign': False, 'quiet-newsletters': True, 'drafts-waiting': True}))
         server.clear_retired_switches(self.app.config)
         self.assertEqual(json.loads(path.read_text()), {'drafts-waiting': True})
 
@@ -621,9 +626,7 @@ class HttpTests(Base):
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
-                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
-                          ('quiet-newsletters', False, ['humanitylabs-org/wizard-mail#67'])])
-        self.assertEqual(doc['switches'][1]['reason'], 'preference')
+                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11'])])
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)
         self.assertEqual((status, doc['switches'][0]['on']), (200, True))
@@ -1009,10 +1012,8 @@ class AgentInboxTests(unittest.TestCase):
         return m
 
     def test_quiet_newsletters_keeps_routine_mail_out_and_alerts_in(self):
-        """wizard-mail#67: with quiet-newsletters on, routine newsletters stay in Mail; personal, account and
-        security mail still reaches the agent. Off (the default): every new mail is posted as before."""
-        on = [False]
-        self.w.quiet_newsletters = lambda: on[0]
+        """wizard-mail#67: routine newsletters stay in Mail; personal, account and security mail still reaches the
+        agent (on for everyone, no switch)."""
         self.w.check()
         mail = [self.news('promo', 'Black Friday: 40% off today', 'deals@shop.example', ['CATEGORY_PROMOTIONS']),
                 self.news('social', 'Anna liked your photo', 'notify@social.example', ['CATEGORY_SOCIAL']),
@@ -1024,20 +1025,9 @@ class AgentInboxTests(unittest.TestCase):
                           'We could not charge your card'),
                 self.news('friend', 'Dinner on Friday?', 'anna@example.com', ['CATEGORY_PERSONAL'])]
         self.assertEqual([self.ai.is_routine(m) for m in mail], [True, True, True, True, False, False, False, False])
-        on[0] = True
         self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 4, 'quiet': 4})
         self.assertEqual(sorted(e['source']['item'].rsplit(':', 1)[1] for e in self.svc.events), ['code', 'friend', 'pay', 'sec'])
         self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 0})  # a quieted newsletter is not posted later either
-        on[0] = False
-        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 0})
-        self.news('promo2', 'Spring sale ends Sunday', 'offers@shop.example', ['CATEGORY_PROMOTIONS'])
-        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 1})  # switch off: posted exactly as before
-
-    def test_quiet_newsletters_unreadable_switch_is_off(self):
-        self.w.quiet_newsletters = lambda: 1 / 0
-        self.w.check()
-        self.news('promo', 'Big sale', 'deals@shop.example', ['CATEGORY_PROMOTIONS'])
-        self.assertEqual(self.w.check(), {'state': 'ok', 'posted': 1})
 
     def test_unreachable_service_and_old_mail(self):
         self.w.check()
