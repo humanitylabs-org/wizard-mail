@@ -610,6 +610,149 @@
      }
     }
    }
+  },
+  "/api/imap": {
+   "get": {
+    "summary": "IMAP accounts on this Wizard (switch imap-accounts, wizard-mail#75). Owner only; never the password.",
+    "parameters": [
+     {
+      "name": "X-Wizard-Request",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "mail"
+       ]
+      },
+      "description": "Owner page marker; refuses cross-site use."
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{accounts:[{email,label,host,port,security,username}]}"
+     },
+     "4XX": {
+      "description": "{error:{code,message}}; 404 while the imap-accounts switch is off"
+     }
+    }
+   }
+  },
+  "/api/imap/add": {
+   "post": {
+    "summary": "Connect an IMAP mailbox: Mail logs in once over TLS to check it, then keeps it in its data folder on this Wizard (0600). Owner only, never MCP.",
+    "parameters": [
+     {
+      "name": "X-Wizard-Request",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "mail"
+       ]
+      },
+      "description": "Owner page marker; refuses cross-site use."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "email",
+         "host",
+         "password"
+        ],
+        "properties": {
+         "email": {
+          "type": "string"
+         },
+         "host": {
+          "type": "string"
+         },
+         "port": {
+          "type": "integer",
+          "description": "Default 993 (ssl) or 143 (starttls)."
+         },
+         "security": {
+          "type": "string",
+          "enum": [
+           "ssl",
+           "starttls"
+          ]
+         },
+         "username": {
+          "type": "string",
+          "description": "Default the email address."
+         },
+         "password": {
+          "type": "string"
+         },
+         "label": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{account, key}"
+     },
+     "4XX": {
+      "description": "{error:{code,message}}; 404 while the imap-accounts switch is off"
+     }
+    }
+   }
+  },
+  "/api/imap/remove": {
+   "post": {
+    "summary": "Disconnect an IMAP mailbox and delete its password from this Wizard.",
+    "parameters": [
+     {
+      "name": "X-Wizard-Request",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "mail"
+       ]
+      },
+      "description": "Owner page marker; refuses cross-site use."
+     }
+    ],
+    "requestBody": {
+     "required": true,
+     "content": {
+      "application/json": {
+       "schema": {
+        "type": "object",
+        "required": [
+         "email"
+        ],
+        "properties": {
+         "email": {
+          "type": "string"
+         }
+        }
+       }
+      }
+     }
+    },
+    "responses": {
+     "200": {
+      "description": "{removed:true}"
+     },
+     "4XX": {
+      "description": "{error:{code,message}}; 404 while the imap-accounts switch is off"
+     }
+    }
+   }
   }
  }
 }

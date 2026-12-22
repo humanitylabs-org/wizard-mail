@@ -20,8 +20,9 @@ import sanitize
 
 CONTRACT = 'wizard.mail-calendar/1'
 DEFAULT_SOURCES = 'google=http://wizard-google:18812,microsoft=http://wizard-microsoft:18814'
-NAMES = {'google': 'Google', 'microsoft': 'Microsoft', 'connected': 'Connected accounts'}
-APPS = {'google': 'wizard-google', 'microsoft': 'wizard-microsoft', 'connected': 'connected-accounts'}
+NAMES = {'google': 'Google', 'microsoft': 'Microsoft', 'connected': 'Connected accounts', 'imap': 'Other email (IMAP)'}
+APPS = {'google': 'wizard-google', 'microsoft': 'wizard-microsoft', 'connected': 'connected-accounts', 'imap': 'wizard-mail'}
+REMOTE = ('google', 'microsoft', 'connected')  # sources that are other Wizard apps (imap is Mail itself, imap.py)
 # Gmail through the Google account Connected accounts holds (wizard-connectors#15; on for everyone since wizard-mail#29).
 CONNECTED = 'connected'
 CONNECTED_DEFAULT = 'http://wizard-connectors-calendar:8799'
@@ -92,7 +93,7 @@ def parse_sources(value):
     for item in (value or DEFAULT_SOURCES).split(','):
         name, _, url = item.strip().partition('=')
         parts = urllib.parse.urlsplit(url.strip())
-        if name in NAMES and parts.scheme == 'http' and parts.hostname and not parts.path.strip('/'):
+        if name in REMOTE and parts.scheme == 'http' and parts.hostname and not parts.path.strip('/'):
             found[name] = f'http://{parts.netloc}'
     return found
 
@@ -361,9 +362,9 @@ class Mailbox:
                 'needs_attention': [a for s in found for a in s['accounts'] if a['status'] != 'active']}
 
     def _live(self):
-        """The sources in use now: Connected accounts only while its switch is on."""
+        """The sources in use now: Connected accounts only while its switch is on, IMAP accounts while theirs is (#75)."""
         on = self.connected_on()
-        return {sid: s for sid, s in self.sources.items() if sid != CONNECTED or on}
+        return {sid: s for sid, s in self.sources.items() if (sid != CONNECTED or on) and getattr(s, 'live', lambda: True)()}
 
     def connected_settings(self):
         """For Settings: Connected accounts' Google accounts and its agent level (it keeps and enforces the level)."""

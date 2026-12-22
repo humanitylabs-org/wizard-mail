@@ -115,7 +115,7 @@
   // `connected` source. Then Google means the Google app in Connected accounts: no Quick
   // connect (Composio), no second Google app.
   function connectedOn() { return !!(state.accounts && state.accounts.sources.some(s => s.id === 'connected')); }
-  function srcName(id) { return id === 'microsoft' ? 'Microsoft' : 'Google'; }
+  function srcName(id) { return id === 'microsoft' ? 'Microsoft' : id === 'imap' ? 'IMAP' : 'Google'; }
   function connectedSheet() {
     const src = state.accounts.sources.find(s => s.id === 'connected') || {};
     const waiting = (src.accounts || []).filter(a => !a.mail);
@@ -194,10 +194,52 @@
       if (backToSettings) openSettings();
     };
   }
+  // ---------- IMAP accounts (wizard-mail#75, switch imap-accounts): any mailbox with a server name and password ----------
+  function imapOn() { return !!(state.accounts && state.accounts.sources.some(s => s.id === 'imap' && s.available)); }
+  function imapSheet(backToSettings) {
+    const form = el('form', null, 'wm-compose wm-imapform', { autocomplete: 'off' });
+    const field = (label, input) => { const w = el('label', null, 'wm-cfield'); w.append(el('span', label), input); return w; };
+    const input = (name, type, attrs) => el('input', null, 'wz-field', { name, type, autocapitalize: 'off', spellcheck: 'false', ...attrs });
+    const mail = input('email', 'email', { inputmode: 'email', required: '', 'aria-label': 'Email address', placeholder: 'you@example.com' });
+    const pass = input('password', 'password', { required: '', 'aria-label': 'Password', autocomplete: 'new-password' });
+    const host = input('host', 'text', { required: '', 'aria-label': 'IMAP server', placeholder: 'imap.example.com' });
+    const port = input('port', 'number', { 'aria-label': 'Port', min: '1', max: '65535', value: '993' });
+    const sec = el('select', null, 'wz-field', { name: 'security', 'aria-label': 'Security' });
+    for (const [v, t] of [['ssl', 'SSL/TLS (port 993)'], ['starttls', 'STARTTLS (port 143)']]) sec.append(el('option', t, null, { value: v }));
+    const user = input('username', 'text', { 'aria-label': 'User name', placeholder: 'Same as the email address' });
+    const label = input('label', 'text', { 'aria-label': 'Your name', maxlength: '40', placeholder: 'Optional' });
+    let hostTouched = false;
+    host.addEventListener('input', () => { hostTouched = true; });
+    mail.addEventListener('input', () => { const d = mail.value.split('@')[1]; if (!hostTouched && d) host.value = `imap.${d.trim().toLowerCase()}`; });
+    sec.addEventListener('change', () => { if (port.value === '993' || port.value === '143' || !port.value) port.value = sec.value === 'ssl' ? '993' : '143'; });
+    const line = el('p', '', 'wm-cmsg', { role: 'alert' });
+    const go = el('button', 'Connect', 'wz-button', { type: 'submit' });
+    const acts = el('div', null, 'wz-actions'); acts.append(go);
+    form.append(el('p', 'Inbox, search and drafts from any mailbox that speaks IMAP. The password stays on your Wizard; agents can search and write drafts, never send. Some providers want an app password for IMAP.', 'muted'),
+      field('Email', mail), field('Password', pass), field('IMAP server', host), field('Security', sec), field('Port', port),
+      field('User name', user), field('Your name', label), line, acts);
+    form.onsubmit = async e => {
+      e.preventDefault();
+      go.disabled = true; line.textContent = 'Checking the mailbox…';
+      try {
+        const out = await api('api/imap/add', { email: mail.value.trim(), password: pass.value, host: host.value.trim(), port: Number(port.value) || undefined,
+          security: sec.value, username: user.value.trim() || undefined, label: label.value.trim() || undefined });
+        pass.value = '';
+        closeSheet();
+        connectDone(backToSettings)({ email: out.account.email });
+      } catch (err) { line.textContent = err.message; go.disabled = false; }
+    };
+    openSheet('Connect an IMAP mailbox', form);
+    mail.focus();
+  }
+  function imapRow(backToSettings) {
+    return { id: 'imap', name: 'Other email (IMAP)', sub: 'Any mailbox with a server name and password', tile: '@', go: () => imapSheet(backToSettings) };
+  }
   function connect(source, backToSettings) {
+    if (source === 'imap') return imapSheet(backToSettings);
     if (connectHere() && (source === 'google' || source === 'connected')) return hereSheet(backToSettings);
     if (connectedOn() && (source === 'google' || source === 'connected')) return connectedSheet();
-    window.WizardConnect.open({ purpose: 'mail', source, available: available(), instead: connectHere() ? { google: () => hereSheet(backToSettings) } : connectedOn() ? { google: connectedSheet } : undefined, onDone: async result => {
+    window.WizardConnect.open({ purpose: 'mail', source, available: available(), more: imapOn() ? [imapRow(backToSettings)] : undefined, instead: connectHere() ? { google: () => hereSheet(backToSettings) } : connectedOn() ? { google: connectedSheet } : undefined, onDone: async result => {
       if (result && result.email) say(`Connected ${result.email}.`);
       if (await loadAccounts().catch(() => false)) load(true);
       if (backToSettings) openSettings();
@@ -219,6 +261,17 @@
     const list = el('div', null, 'wz-list wm-hello-list');
     for (const s of (state.accounts ? state.accounts.sources : [])) {
       if (s.id === 'google' && connectedOn()) continue;  // Google is Connected accounts' row
+      if (s.id === 'imap') {
+        if (!s.available) continue;
+        const m = imapRow(false);
+        const r = el('button', null, 'wz-row', { type: 'button' });
+        r.onclick = m.go;
+        const main = el('span', null, 'wz-main');
+        main.append(el('b', m.name), el('small', m.sub));
+        r.append(el('span', m.tile, 'wz-tile', { 'aria-hidden': 'true' }), main, el('span', '›', 'chev', { 'aria-hidden': 'true' }));
+        list.append(r);
+        continue;
+      }
       const src = s.id === 'connected' ? { mail: 'Gmail, through Connected accounts' } : window.WizardConnect.sources[s.id];
       if (!src) continue;
       if (s.id === 'connected') {
@@ -1045,7 +1098,7 @@
       }
       subject = /^re:/i.test(msg.subject || '') ? msg.subject : `Re: ${msg.subject || ''}`.trim();
       // Outlook adds the quoted message to a reply itself; Gmail drafts carry what we write.
-      if (sourceOf(fromKey) === 'google') body = quote(msg);
+      if (sourceOf(fromKey) === 'google' || sourceOf(fromKey) === 'imap') body = quote(msg);  // IMAP drafts carry what we write too
     } else if (opts.mode === 'forward') {
       title = 'Forward';
       subject = /^fwd?:/i.test(msg.subject || '') ? msg.subject : `Fwd: ${msg.subject || ''}`.trim();
@@ -1134,12 +1187,18 @@
     const send = el('button', 'Send', 'wz-button', { type: 'submit' });
     const save = button('Save draft', () => submit(false), 'wz-button secondary');
     const acts = el('div', null, 'wz-actions'); acts.append(save, send);
-    form.append(msgLine, acts);
+    // IMAP accounts (wizard-mail#75) have no outgoing server here: the draft goes to the mailbox's own Drafts folder.
+    const imapNote = el('p', 'This account is connected with IMAP: Mail saves your draft in its Drafts folder. Send it from your usual mail app.', 'wm-cnote wm-imapnote');
+    const imapOnly = () => sourceOf(accountNow()) === 'imap';
+    const showSend = () => { const only = imapOnly(); send.hidden = only; imapNote.hidden = !only; save.className = only ? 'wz-button' : 'wz-button secondary'; };
+    if (fromSel) fromSel.addEventListener('change', showSend);
+    showSend();
+    form.append(imapNote, msgLine, acts);
     let hold = null;
     const dirty = () => { if (!hold && window.WizardApp && window.WizardApp.update) { try { hold = window.WizardApp.update.hold('unsent mail'); } catch (_) {} } };
     form.addEventListener('input', dirty);
     const release = () => { if (hold) { try { hold.release(); } catch (_) {} hold = null; } };
-    form.onsubmit = e => { e.preventDefault(); submit(true); };
+    form.onsubmit = e => { e.preventDefault(); submit(!imapOnly()); };
     async function submit(andSend) {
       const t = parseAddresses(toIn.value), c = parseAddresses(ccIn.value), b = parseAddresses(bccIn.value);
       const bad = [...t.bad, ...c.bad, ...b.bad];
