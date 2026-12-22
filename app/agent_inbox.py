@@ -7,9 +7,9 @@ Alerts and what waits for the next sweep. Only the subject, the sender and a sho
 - New means: unread in an inbox and first seen after the watcher's first check. That first check takes the mail
   already waiting as seen (no flood of old mail); mail older than MAX_AGE_S is never posted.
 - The same message posted again is the same record at the Service (source app + item), so a retry is safe.
-- Quiet newsletters (switch `quiet-newsletters`, off by default; wizard-mail#67): routine newsletters (Gmail's
-  Promotions, Social and Forums tabs, or a bulk sender or subject) stay in Mail and are not posted. Mail that reads as
-  an account or security notice (sign-in, password, code, failed payment, fraud) is always posted.
+- Quiet newsletters (on for everyone, its switch `quiet-newsletters` is gone; wizard-mail#67): routine newsletters
+  (Gmail's Promotions, Social and Forums tabs, or a bulk sender or subject) stay in Mail and are not posted. Mail
+  that reads as an account or security notice (sign-in, password, code, failed payment, fraud) is always posted.
 - 404 (the owner's `wizard/agent-inbox` switch is off), a refusal or an unreachable Service: post nothing more
   until the next check; the unposted mail is tried again then.
 Stdlib only.
@@ -54,8 +54,8 @@ ALWAYS_POST = re.compile(
 
 
 def is_routine(m):
-    """True for a routine newsletter Mail keeps to itself when quiet-newsletters is on (wizard-mail#67). Account,
-    security and payment notices are never routine, whatever tab or sender they come from."""
+    """True for a routine newsletter Mail keeps to itself (wizard-mail#67). Account, security and payment notices
+    are never routine, whatever tab or sender they come from."""
     sender = m.get('from') if isinstance(m.get('from'), dict) else {}
     subject, snippet = _clip(m.get('subject'), 300), _clip(m.get('snippet') or m.get('preview'), SNIPPET_MAX)
     text = f'{subject}\n{snippet}'
@@ -98,10 +98,8 @@ def event_for(m):
 
 
 class Watcher:
-    def __init__(self, mailbox, data_dir, service=DEFAULT_SERVICE, token='', clock=time.time, post=None,
-                 quiet_newsletters=None):
+    def __init__(self, mailbox, data_dir, service=DEFAULT_SERVICE, token='', clock=time.time, post=None):
         self.mailbox, self.clock = mailbox, clock
-        self.quiet_newsletters = quiet_newsletters or (lambda: False)  # the owner's quiet-newsletters switch
         self.path = Path(data_dir) / STATE_FILE
         self.url = (service or DEFAULT_SERVICE).rstrip('/') + EVENTS_PATH
         self.token = token
@@ -160,10 +158,6 @@ class Watcher:
                 return self.last
             posted, quiet, paused = 0, 0, None
             now = self.clock()
-            try:
-                hush = self.quiet_newsletters() is True
-            except Exception:  # noqa: BLE001 - an unreadable switch is off
-                hush = False
             for m in reversed(messages):  # oldest first
                 key = message_key(m)
                 if key in seen:
@@ -173,8 +167,8 @@ class Watcher:
                     state['seen'].append(key)
                     seen.add(key)
                     continue
-                if hush and is_routine(m):
-                    # A routine newsletter stays in Mail: handled, never posted (also not later with the switch off).
+                if is_routine(m):
+                    # A routine newsletter stays in Mail: handled, never posted.
                     state['seen'].append(key)
                     seen.add(key)
                     quiet += 1
