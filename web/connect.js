@@ -91,6 +91,8 @@
       if (instead[src.id]) { list.append(row(src.name, src[purpose], () => { close(); instead[src.id](); }, src.name[0])); continue; }
       list.append(row(src.name, have[src.id] === false ? `Get the ${src.name} app first` : src[purpose], () => choose(src), src.name[0], have[src.id] === false));
     }
+    // A host app's own extra ways in (Mail: an IMAP mailbox, wizard-mail#75): {name, sub, tile, go}.
+    for (const m of opts.more || []) list.append(row(m.name, m.sub, () => { close(); m.go(); }, m.tile));
     sheet(purpose === 'calendar' ? 'Connect your calendar' : 'Connect your email', list,
       el('p', 'You can add more accounts later, and use both.', 'muted'));
   }

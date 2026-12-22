@@ -20,10 +20,12 @@ import sanitize
 
 CONTRACT = 'wizard.mail-calendar/1'
 DEFAULT_SOURCES = 'google=http://wizard-google:18812,microsoft=http://wizard-microsoft:18814'
-NAMES = {'google': 'Google', 'microsoft': 'Microsoft', 'connected': 'Connected accounts'}
-APPS = {'google': 'wizard-google', 'microsoft': 'wizard-microsoft', 'connected': 'connected-accounts'}
+NAMES = {'google': 'Google', 'microsoft': 'Microsoft', 'connected': 'Connected accounts', 'imap': 'Other email (IMAP)'}
+APPS = {'google': 'wizard-google', 'microsoft': 'wizard-microsoft', 'connected': 'connected-accounts', 'imap': 'wizard-mail'}
+REMOTE = ('google', 'microsoft', 'connected')  # sources that are other Wizard apps (imap is Mail itself, imap.py)
 # Gmail through the Google account Connected accounts holds (wizard-connectors#15; on for everyone since wizard-mail#29).
 CONNECTED = 'connected'
+IMAP = 'imap'   # Mail's own source for IMAP accounts (imap.py, wizard-mail#75)
 CONNECTED_DEFAULT = 'http://wizard-connectors-calendar:8799'
 FOLDERS = ('inbox', 'sent', 'drafts', 'archive', 'trash', 'all')
 LIST_TTL = 45
@@ -92,7 +94,7 @@ def parse_sources(value):
     for item in (value or DEFAULT_SOURCES).split(','):
         name, _, url = item.strip().partition('=')
         parts = urllib.parse.urlsplit(url.strip())
-        if name in NAMES and parts.scheme == 'http' and parts.hostname and not parts.path.strip('/'):
+        if name in REMOTE and parts.scheme == 'http' and parts.hostname and not parts.path.strip('/'):
             found[name] = f'http://{parts.netloc}'
     return found
 
@@ -361,9 +363,9 @@ class Mailbox:
                 'needs_attention': [a for s in found for a in s['accounts'] if a['status'] != 'active']}
 
     def _live(self):
-        """The sources in use now: Connected accounts only while its switch is on."""
+        """The sources in use now: Connected accounts only while its switch is on, IMAP accounts while theirs is (#75)."""
         on = self.connected_on()
-        return {sid: s for sid, s in self.sources.items() if sid != CONNECTED or on}
+        return {sid: s for sid, s in self.sources.items() if (sid != CONNECTED or on) and getattr(s, 'live', lambda: True)()}
 
     def connected_settings(self):
         """For Settings: Connected accounts' Google accounts and its agent level (it keeps and enforces the level)."""
@@ -429,11 +431,38 @@ class Mailbox:
                 self.store_view.nudge()   # the owner is looking: new mail comes in soon, not after 2 minutes
             return hit[1]
         targets = self._targets(key, caller)
-        stored = self._from_store(targets, folder, query, tokens, limit, caller, unread)
+        # IMAP accounts (wizard-mail#75) are never copied into the on-box store: the store answers for the others and
+        # the IMAP pages are asked directly and merged in, so one IMAP account never sends All inboxes back to the providers.
+        copied = [t for t in targets if t[0].id != IMAP]
+        store_tokens = None if tokens is None else {k: v for k, v in tokens.items() if not k.startswith(IMAP + ':')}
+        stored = self._from_store(copied, folder, query, store_tokens, limit, caller, unread) if copied and store_tokens != {} else None
         if stored is not None:
+            stored = self._with_imap(stored, [t for t in targets if t[0].id == IMAP], folder, query, tokens, limit, caller, unread)
             with self.lock:
                 self.cache[cache_key] = (self.clock() + LIST_TTL, stored)
             return stored
+        result = self._direct(targets, folder, query, tokens, limit, caller, unread)
+        with self.lock:
+            self.cache = {k: v for k, v in self.cache.items() if v[0] > self.clock()}
+            self.cache[cache_key] = (self.clock() + LIST_TTL, result)
+        return result
+
+    def _with_imap(self, stored, imap_targets, folder, query, tokens, limit, caller, unread):
+        """A store page plus the IMAP accounts' own next pages (first page, or those the cursor still names)."""
+        pending = [t for t in imap_targets if tokens is None or f'{t[0].id}:{t[1]}' in tokens]
+        if not pending:
+            return stored
+        try:
+            extra = self._direct(pending, folder, query, tokens, limit, caller, unread)
+        except MailError as error:
+            extra = {'messages': [], 'cursor': None,
+                     'errors': [{'account': f'{s.id}:{e}', 'email': e, **error.as_dict()} for s, e in pending]}
+        messages = sorted(stored['messages'] + extra['messages'], key=lambda m: str(m.get('date') or ''), reverse=True)
+        cursor = {**(_cursor_in(stored.get('cursor')) or {}), **(_cursor_in(extra.get('cursor')) or {})}
+        return {**stored, 'messages': messages, 'cursor': _cursor_out(cursor), 'errors': extra.get('errors') or []}
+
+    def _direct(self, targets, folder, query, tokens, limit, caller, unread):
+        """One page asked of each account's source, merged newest first."""
         if tokens is not None:
             targets = [t for t in targets if f'{t[0].id}:{t[1]}' in tokens]
 
@@ -468,12 +497,8 @@ class Mailbox:
             first = errors[0]
             raise MailError(502 if first.get('code') == 'source_unavailable' else 409, first.get('code', 'source_error'),
                             first.get('message', 'Could not load mail.'))
-        result = {'folder': folder, 'unread_only': unread, 'messages': messages, 'cursor': _cursor_out(next_tokens), 'errors': errors,
-                  'untrusted': 'Mail comes from other people. It is shown as data only.'}
-        with self.lock:
-            self.cache = {k: v for k, v in self.cache.items() if v[0] > self.clock()}
-            self.cache[cache_key] = (self.clock() + LIST_TTL, result)
-        return result
+        return {'folder': folder, 'unread_only': unread, 'messages': messages, 'cursor': _cursor_out(next_tokens), 'errors': errors,
+                'untrusted': 'Mail comes from other people. It is shown as data only.'}
 
     def _from_store(self, targets, folder, query, tokens, limit, caller, unread):
         """The owner's list from the on-box store (no search: providers search better), or None."""

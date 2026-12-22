@@ -19,8 +19,10 @@
     microsoft: { box: '0 0 23 23', paths: [
       ['rgb(242 80 34)', 'M1 1h10v10H1z'], ['rgb(127 186 0)', 'M12 1h10v10H12z'],
       ['rgb(0 164 239)', 'M1 12h10v10H1z'], ['rgb(255 185 0)', 'M12 12h10v10H12z']] },
+    // An IMAP mailbox (wizard-mail#75): a plain envelope in the text colour, no brand.
+    imap: { box: '0 0 24 24', paths: [['currentColor', 'M3 5h18a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1zm1 2.4V17h16V7.4l-8 5.3-8-5.3zM5.6 7l6.4 4.3L18.4 7H5.6z']] },
   };
-  const NAMES = { google: 'Google', microsoft: 'Microsoft', connected: 'Google' };
+  const NAMES = { google: 'Google', microsoft: 'Microsoft', connected: 'Google', imap: 'IMAP' };
   const VIA = { composio: 'Quick connect', 'own-client': 'Your own Google app', 'own-app': 'Your own Microsoft app' };
   const LEVEL_TEXT = { no_access: 'Agents can\'t read your mail.', read_only: 'Agents read and search your mail. They can\'t draft or send.',
     draft_only: 'Agents read, sort and write drafts. Only you send, from Mail.' };
@@ -65,6 +67,15 @@
     const sources = (accounts && accounts.sources) || [];
     const views = await Promise.all(sources.map(async s => {
       if (!s.available) return { id: s.id, available: false, accounts: [], access: null };
+      if (s.id === 'imap') {
+        // IMAP accounts (wizard-mail#75): Mail itself keeps them; agents may read and draft, never send.
+        let found = [];
+        try { found = (await opts.api('api/imap')).accounts || []; } catch (_) {}
+        const byMail = Object.fromEntries(found.map(a => [a.email, a]));
+        return { id: s.id, available: true, imap: true, access: null,
+          accounts: s.accounts.map(a => ({ email: a.email, label: a.label, status: a.status, via: 'imap', services: ['mail'],
+            host: byMail[a.email] ? `${byMail[a.email].host}:${byMail[a.email].port}` : '' })) };
+      }
       if (s.id === 'connected') {
         // Google through Connected accounts (wizard-connectors#15): Mail's own routes ask it; it keeps the agent level.
         try {
@@ -130,11 +141,15 @@
   // ---------- agent access: one row, Messenger's picker ----------
   function agentAccess() {
     const known = data.sources.filter(s => s.access);
-    const old = data.sources.filter(s => s.available && !s.access && s.accounts.length);
+    const old = data.sources.filter(s => s.available && !s.imap && !s.access && s.accounts.length);
     const out = [el('h3', 'Agent access', 'wst-h')];
+    const imap = data.sources.some(s => s.imap && s.accounts.length)
+      ? el('p', 'IMAP accounts: agents read, search and write drafts. Nobody sends from them in Mail.', 'wst-muted') : null;
     if (!known.length) {
+      if (imap && !old.length) { out.push(imap); return out; }
       out.push(el('p', old.length ? `Update the ${old.map(s => NAMES[s.id]).join(' and ')} app to choose what agents may do.`
         : 'Connect an account first.', 'wst-muted'));
+      if (imap) out.push(imap);
       return out;
     }
     // One level for every source; if they ever differ, show the stricter one (choosing sets both).
@@ -167,6 +182,7 @@
     row.append(el('strong', 'Agents', 'wst-agent'), choice);
     group.append(row);
     out.push(group, note);
+    if (imap) out.push(imap);
     if (known.some(s => s.access.mail !== level)) out.push(el('p', 'Google and Microsoft were set differently; choosing sets both.', 'wst-muted'));
     return out;
   }
@@ -176,24 +192,27 @@
     const ok = a.status === 'active';
     const facts = el('div', null, 'wst-group');
     const fact = (k, v) => { const r = el('div', null, 'wst-row wst-fact'); r.append(el('span', k, 'wst-k'), el('span', v, 'wst-v')); return r; };
-    facts.append(fact('Account', a.email), fact('Connected with', s.connected ? 'Google · Connected accounts' : `${NAMES[s.id]} · ${VIA[a.via] || a.via || '—'}`),
+    facts.append(fact('Account', a.email), fact('Connected with', s.imap ? `IMAP · ${a.host || 'your mail server'}` : s.connected ? 'Google · Connected accounts' : `${NAMES[s.id]} · ${VIA[a.via] || a.via || '—'}`),
       fact('Status', ok ? 'Working' : 'Needs a new sign-in'));
     const back = button('‹ Settings', () => render(), 'wst-back');
     const acts = el('div', null, 'wst-actions');
     if (!ok) acts.append(button('Sign in again', () => { close(); opts.connect(s.id); }, 'wz-button'));
     if (s.connected) acts.append(el('a', 'Manage in Connected accounts', 'wz-button secondary', { href: s.manage || '/connected-accounts/', target: '_top' }));
+    else if (s.imap) acts.append(button('Disconnect', () => askDisconnect(s, a), 'wz-button secondary wst-danger'));
     else if (a.disconnect) acts.append(button('Disconnect', () => askDisconnect(s, a), 'wz-button secondary wst-danger'));
     else acts.append(el('p', `Update the ${NAMES[s.id]} app to disconnect from Mail, or open the ${NAMES[s.id]} app.`, 'wst-muted'));
     frame(a.label || a.email, back, facts, acts);
   }
   function askDisconnect(s, a) {
-    const msg = el('p', `Mail, Calendar and your agents stop using ${a.email}. Your mail stays with ${NAMES[s.id]}; you can connect it again any time.`, 'wst-text');
+    const msg = el('p', s.imap ? `Mail and your agents stop using ${a.email}, and its password is deleted from your Wizard. Your mail stays on its server.`
+      : `Mail, Calendar and your agents stop using ${a.email}. Your mail stays with ${NAMES[s.id]}; you can connect it again any time.`, 'wst-text');
     const err = el('p', '', 'wst-bad', { role: 'alert' });
     const no = button('Cancel', () => manage(s, a), 'wz-button secondary');
     const yes = button('Disconnect', async () => {
       yes.disabled = no.disabled = true; err.textContent = '';
       try {
-        await client(s.id).api(a.disconnect, {});
+        if (s.imap) await opts.api('api/imap/remove', { email: a.email });
+        else await client(s.id).api(a.disconnect, {});
         await opts.changed();
         await load();
         render();  // back to Settings, the tile gone

@@ -472,7 +472,8 @@ class Sync:
         self.began = self.clock()
         try:
             self.store.ready()
-            targets = self.mailbox._targets('all', sources.OWNER)
+            # IMAP accounts (wizard-mail#75) already live on a mail server the owner chose: they are read there, not copied.
+            targets = [t for t in self.mailbox._targets('all', sources.OWNER) if t[0].id != 'imap']
         except StoreError as error:
             self.last = {'state': 'paused', 'reason': str(error), 'at': self.clock()}
             return False
