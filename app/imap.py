@@ -319,6 +319,14 @@ class Session:
         raise MailError(404, 'not_found', 'That message is not here any more. Reload.', source=SOURCE_ID)
 
 
+def _remove(s, uid):
+    """Delete one message from the selected folder. Only that uid is expunged (UIDPLUS); never a plain EXPUNGE, which
+    would also wipe mail the owner's other apps flagged \\Deleted. Without UIDPLUS it stays flagged (Mail hides it)."""
+    _ok(s.conn.uid('STORE', uid, '+FLAGS', '(\\Deleted)'), 'remove the old copy')
+    if 'UIDPLUS' in (getattr(s.conn, 'capabilities', ()) or ()):
+        s.conn.uid('EXPUNGE', uid)
+
+
 def _parts(msg):
     """Non-body parts of a message: [(part number, part)], numbered in walk order (stable for mail_attachment)."""
     body_ids = set()
@@ -501,8 +509,7 @@ class ImapSource(Source):
         else:
             typ, data = s.conn.uid('COPY', uid, _quote(target))
             if typ == 'OK':
-                s.conn.uid('STORE', uid, '+FLAGS', '(\\Deleted)')
-                s.conn.expunge()
+                _remove(s, uid)
         _ok((typ, data), 'move that message')
         copied = re.search(rb'COPYUID (\d+) \S+ (\d+)', b' '.join(x for x in (data or []) if isinstance(x, bytes)))
         code, value = s.conn.response('COPYUID')
@@ -536,9 +543,7 @@ class ImapSource(Source):
             s.select('drafts', readonly=False)
             new_uid = self._appended(s, data, msg['Message-ID'])
             if old is not None:
-                old_uid = MSG_ID.match(a['draft_id'])[3]
-                s.conn.uid('STORE', old_uid, '+FLAGS', '(\\Deleted)')
-                s.conn.expunge()
+                _remove(s, MSG_ID.match(a['draft_id'])[3])
             ref = s.ref('drafts', new_uid) if new_uid else None
         files = [{'name': p.get_filename() or 'file', 'mime': p.get_content_type(), 'size': len(p.get_payload(decode=True) or b'')}
                  for p in msg.iter_attachments()]

@@ -26,7 +26,7 @@ class FakeImap:
 
     def __init__(self, world, entry):
         self.world, self.entry = world, entry
-        self.capabilities = ('IMAP4REV1', 'UIDPLUS', 'MOVE')
+        self.capabilities = world.get('caps', ('IMAP4REV1', 'UIDPLUS', 'MOVE'))
         self.literal, self.selected, self.codes = None, None, {}
 
     def login(self, user, password):
@@ -95,6 +95,12 @@ class FakeImap:
             flags = set(re.findall(r'\\\w+', args[2]))
             m['flags'] = m['flags'] | flags if args[1] == '+FLAGS' else m['flags'] - flags
             return 'OK', [b'stored']
+        if command == 'EXPUNGE':
+            assert 'UIDPLUS' in self.capabilities
+            for uid in [int(u) for u in args[0].split(',')]:
+                if uid in box and '\\Deleted' in box[uid]['flags']:
+                    del box[uid]
+            return 'OK', []
         if command in ('MOVE', 'COPY'):
             target = self.world['folders'][args[1].strip('"')]
             m = box[int(args[0])]
@@ -107,9 +113,7 @@ class FakeImap:
         raise AssertionError(command)
 
     def expunge(self):
-        for uid in [u for u, m in self._box().items() if '\\Deleted' in m['flags']]:
-            del self._box()[uid]
-        return 'OK', []
+        raise AssertionError('a plain EXPUNGE would wipe mail other apps flagged \\Deleted')
 
     def append(self, name, flags, date, raw):
         box = self.world['folders'][name.strip('"')]
@@ -216,6 +220,24 @@ class ImapSourceTests(Base):
         back = self.tool('mail_update', id=out['id'], archived=False)
         self.assertTrue(back['id'].startswith('inbox.7.'))
         self.assertTrue(self.tool('mail_update', id='inbox.7.1', trashed=True)['id'].startswith('trash.'))
+
+    def test_only_its_own_message_is_ever_expunged(self):
+        # Another mail app flagged one message \\Deleted in Inbox and one in Drafts: Mail's moves and edits leave them.
+        self.world['folders']['INBOX'][1]['flags'].add('\\Deleted')
+        self.world['folders']['Drafts'][9] = {**mail('me@example.org', 'Other app draft', 'x'), 'flags': {'\\Draft', '\\Deleted'}}
+        for caps in (('IMAP4REV1', 'UIDPLUS'), ('IMAP4REV1',)):   # no MOVE: COPY + remove, with and without UIDPLUS
+            self.world['caps'] = caps
+            uid = max(self.world['folders']['INBOX'])
+            self.tool('mail_update', id=f'inbox.7.{uid}', archived=True)
+            self.assertIn(1, self.world['folders']['INBOX'])
+            gone = self.world['folders']['INBOX'].get(uid)
+            self.assertTrue(gone is None if 'UIDPLUS' in caps else '\\Deleted' in gone['flags'])
+            d = self.tool('mail_draft', to=['zoe@example.com'], subject='Hi', body='1')
+            self.tool('mail_draft', draft_id=d['draft']['id'], body='2')
+            self.assertIn(9, self.world['folders']['Drafts'])
+        listed = [m['subject'] for m in self.tool('mail_search', folder='drafts', max=20)['messages']]
+        self.assertNotIn('Other app draft', listed)   # flagged \\Deleted: hidden, as in other mail apps
+        self.assertEqual(listed, ['Hi', 'Hi'])   # one per round; the edited-away copy is gone or hidden
 
     def test_reply_draft_goes_to_the_mailbox_drafts_folder(self):
         d = self.tool('mail_draft', caller='agent:main', reply_to_id='inbox.7.1', body='Yes, noon.')
