@@ -363,9 +363,9 @@ class Mailbox:
                 'needs_attention': [a for s in found for a in s['accounts'] if a['status'] != 'active']}
 
     def _live(self):
-        """The sources in use now: Connected accounts only while its switch is on; IMAP accounts are always included."""
+        """The sources in use now: Connected accounts only while its switch is on."""
         on = self.connected_on()
-        return {sid: s for sid, s in self.sources.items() if (sid != CONNECTED or on) and getattr(s, 'live', lambda: True)()}
+        return {sid: s for sid, s in self.sources.items() if sid != CONNECTED or on}
 
     def connected_settings(self):
         """For Settings: Connected accounts' Google accounts and its agent level (it keeps and enforces the level)."""
