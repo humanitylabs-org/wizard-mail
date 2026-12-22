@@ -423,8 +423,11 @@ class Mailbox:
         cache_key = (caller == OWNER, key or 'all', folder, query, cursor, limit, unread)  # agents never read the owner's cached answers
         with self.lock:
             hit = self.cache.get(cache_key)
-            if hit and hit[0] > self.clock():
-                return hit[1]
+            fresh = hit and hit[0] > self.clock()
+        if fresh:
+            if hit[1].get('store') is True and self.store_view:
+                self.store_view.nudge()   # the owner is looking: new mail comes in soon, not after 2 minutes
+            return hit[1]
         targets = self._targets(key, caller)
         stored = self._from_store(targets, folder, query, tokens, limit, caller, unread)
         if stored is not None:

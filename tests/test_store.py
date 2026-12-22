@@ -364,6 +364,62 @@ class StoreTests(StoreBase):
         self.assertFalse(self.sync.check())
         self.assertEqual(self.sync.status()['last']['state'], 'paused')
 
+    def test_a_stopped_store_is_skipped_for_a_while_then_tried_again(self):
+        # wizard-mail#69: a stopped store's name takes ~5 s to fail, so every read waited that long before Gmail.
+        self.import_all()
+        self.ids('inbox')
+        self.box._changed()
+        url, tried = self.store.url, []
+        real = self.store._http
+
+        def counted(*a, **k):
+            tried.append(a[1])
+            return real(*a, **k)
+        self.store._http = counted
+        self.store.url = 'http://127.0.0.1:9'          # nothing listens: the store does not answer
+        page = self.box.list(self.KEY, 'inbox', caller=sources.OWNER)
+        self.assertNotIn('store', page)
+        self.assertTrue(self.store.skipping())
+        tried.clear()
+        self.box._changed()
+        page = self.box.list(self.KEY, 'inbox', caller=sources.OWNER)
+        self.assertNotIn('store', page)                # straight to Gmail
+        self.assertEqual(self.box.read(self.KEY, 'i5', caller=sources.OWNER)['message']['body_text'], 'Text of i5')
+        self.assertEqual(tried, [])                    # without asking the store again
+        self.store.unreachable_at -= store.SKIP_S + 1
+        self.assertFalse(self.store.skipping())        # later it is tried again
+        self.store.url = url
+        self.sync.check()                              # and once it answers, it serves again
+        self.assertIsNone(self.store.unreachable_at)
+        self.box._changed()
+        self.assertIs(self.box.list(self.KEY, 'inbox', caller=sources.OWNER).get('store'), True)
+
+    def test_a_store_that_answers_with_an_error_is_not_skipped(self):
+        self.import_all()
+        self.stw.down = True
+        self.box._changed()
+        self.box.list(self.KEY, 'inbox', caller=sources.OWNER)
+        self.assertFalse(self.store.skipping())
+
+    def test_new_mail_shows_in_the_owners_list_after_the_next_check(self):
+        # wizard-mail#69: the store-served list stayed cached for 45 s after a check brought new mail in.
+        self.import_all()
+        self.assertNotIn('i99', self.ids('inbox')[0])
+        self.g.folders['inbox'].insert(0, 'i99')
+        self.sync.check()                              # no box._changed() by hand
+        self.assertIn('i99', self.ids('inbox')[0])
+
+    def test_owner_looking_at_a_list_asks_for_a_check_at_most_every_30_s(self):
+        # wizard-mail#69: new mail waited for the next 2-minute check even while the owner had the Inbox open.
+        self.import_all()
+        self.ids('inbox')
+        self.sync.wake.clear()
+        self.ids('inbox')                              # the last check just began: no new one
+        self.assertFalse(self.sync.wake.is_set())
+        self.sync.began -= store.NUDGE_S
+        self.ids('inbox')                              # cached answer, still counts as looking
+        self.assertTrue(self.sync.wake.is_set())
+
     def test_keeps_syncing_new_mail_read_state_and_moves(self):
         self.import_all()
         self.g.folders['inbox'].insert(0, 'i99')

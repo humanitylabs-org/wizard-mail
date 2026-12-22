@@ -51,6 +51,8 @@ PAGE = 25
 CHECK_S = 120                       # between checks once everything is in
 BUSY_S = 3                          # between checks while older mail is still being imported
 CHECK_BUDGET_S = 90                 # older mail imported per check, so new mail is never kept waiting long
+NUDGE_S = 30                        # the owner looking at a list asks for a check when the last began this long ago
+SKIP_S = 30                         # after the store did not answer, the owner's reads skip it this long (wizard-mail#69)
 MAX_RAW = 60 * 1024 * 1024   # one copy as uploaded (18-25 MB of files, base64)
 MAX_FILE = 36 * 1024 * 1024
 BLOB = re.compile(r'[A-Za-z0-9_-]{1,200}')
@@ -85,6 +87,7 @@ class Store:
         self.url, self.secret_file, self.timeout = (url or DEFAULT_URL).rstrip('/'), secret_file or DEFAULT_SECRET, timeout
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
         self.lock = threading.Lock()
+        self.unreachable_at = None   # when the store last did not answer (a stopped store's name takes ~5 s to fail)
         self.account = None
         self.boxes = {}   # (account key, folder) -> mailbox id
 
@@ -110,7 +113,9 @@ class Store:
             error.close()
             raise StoreError(f'The mail store answered {error.code}.') from None
         except (urllib.error.URLError, OSError, TimeoutError):
+            self.unreachable_at = time.monotonic()
             raise StoreError('The mail store is not reachable.') from None
+        self.unreachable_at = None
         if len(raw) > limit:
             raise StoreError('That is too big for the mail store.')
         return raw
@@ -134,6 +139,12 @@ class Store:
                 raise StoreError('The mail store refused: ' + str((answer[1] if len(answer) > 1 else {}).get('type', 'error'))[:80])
             out.append(answer[1])
         return out
+
+    def skipping(self):
+        """Did the store just fail to answer? Then the owner's reads go straight to the providers for a while
+        instead of each waiting for it; the background check keeps trying, so it comes back by itself."""
+        at = self.unreachable_at
+        return at is not None and time.monotonic() - at < SKIP_S
 
     # ---------- setting up ----------
     def ready(self):
@@ -415,6 +426,8 @@ class Sync:
         self.wake = threading.Event()
         self.sleep = sleep or (lambda s: self.wake.wait(s))
         self.last = {}
+        self.began = None      # when the last check began
+        self.dirty = False     # this check changed what the store holds
         self.reconciled = {}   # account key -> when its whole Inbox was last compared with the provider's
         self.state = self._load()
 
@@ -456,6 +469,7 @@ class Sync:
     # ---- one check ----
     def check(self):
         import sources  # noqa: PLC0415 - the module that made this Sync's mailbox
+        self.began = self.clock()
         try:
             self.store.ready()
             targets = self.mailbox._targets('all', sources.OWNER)
@@ -486,6 +500,10 @@ class Sync:
             finally:
                 with self.lock:
                     self._save()
+                # New mail or a move is in the store: Mail's cached lists of it (45 s) are out of date.
+                if self.dirty and self.complete(key):
+                    self.mailbox._changed()
+                self.dirty = False
         self.last = {'state': 'importing' if busy else 'ok', 'at': self.clock()}
         return busy
 
@@ -553,6 +571,7 @@ class Sync:
             with self.lock:
                 acct = self.state['accounts'].setdefault(key, {'folders': {}, 'imported': 0})
                 acct['imported'] = acct.get('imported', 0) + 1
+        self.dirty = self.dirty or changed
         return changed
 
     def _reconcile(self, source, address, key):
@@ -572,6 +591,7 @@ class Sync:
                 flag = pid in unread_ids
             if folders is not None or flag is not None:
                 self.store.set_state(key, have['id'], folders, flag)
+                self.dirty = True
 
     def _ids(self, source, address, unread_only):
         """(set of the provider's Inbox ids, whether that is all of them), ids only where the source offers it."""
@@ -641,14 +661,19 @@ class Sync:
         except StoreError:
             pass   # the next check carries it over from the provider
 
+    def nudge(self):
+        """The owner is looking at a list: check soon, so new mail does not wait for the next 2-minute check."""
+        if self.began is None or self.clock() - self.began >= NUDGE_S:
+            self.wake.set()
+
     def run(self):
         while True:
             busy = False
+            self.wake.clear()   # before the check: a nudge during it starts the next one right after
             try:
                 busy = self.check()
             except Exception as error:  # noqa: BLE001 - one bad check must not stop the next ones
                 self.last = {'state': 'paused', 'reason': type(error).__name__, 'at': self.clock()}
-            self.wake.clear()
             self.sleep(BUSY_S if busy else CHECK_S)
 
 
@@ -659,7 +684,7 @@ class View:
         self.store, self.sync = store, sync
 
     def serves(self, keys):
-        return bool(keys) and all(self.sync.complete(k) for k in keys)
+        return bool(keys) and not self.store.skipping() and all(self.sync.complete(k) for k in keys)
 
     def list(self, keys, folder, position, limit, unread):
         """[(key, summary)], next position; None when the store cannot answer (Mail then asks the providers)."""
@@ -669,7 +694,11 @@ class View:
             rows, nxt = self.store.list(keys, folder, position, limit, unread)
         except StoreError:
             return None
+        self.nudge()
         return [(m.pop('store_account'), m) for m in rows], nxt
+
+    def nudge(self):
+        self.sync.nudge()
 
     def message(self, key, pid):
         if not self.serves([key]):
@@ -683,6 +712,8 @@ class View:
         return found
 
     def file(self, key, pid, part):
+        if self.store.skipping():
+            return None
         try:
             return self.store.file(key, pid, part)
         except StoreError:
