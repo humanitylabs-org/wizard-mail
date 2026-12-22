@@ -172,7 +172,19 @@ def connect(entry, timeout=TIMEOUT):
         _close(conn)
         raise MailError(409, 'imap_login_failed', f'{entry["host"]} refused that user name or password. Some providers '
                         'need an app password for IMAP.', source=SOURCE_ID) from None
+    refresh_capabilities(conn)
     return conn
+
+
+def refresh_capabilities(conn):
+    """imaplib reads CAPABILITY once, before login; many servers (Dovecot) only list MOVE and UIDPLUS after it."""
+    try:
+        status, data = conn.capability()
+        if status == 'OK' and data and data[-1]:
+            line = data[-1].decode('ascii', 'replace') if isinstance(data[-1], bytes) else str(data[-1])
+            conn.capabilities = tuple(line.upper().split())
+    except (imaplib.IMAP4.error, OSError):
+        pass  # keep what imaplib saw before login
 
 
 def _close(conn):

@@ -239,6 +239,19 @@ class ImapSourceTests(Base):
         self.assertNotIn('Other app draft', listed)   # flagged \\Deleted: hidden, as in other mail apps
         self.assertEqual(listed, ['Hi', 'Hi'])   # one per round; the edited-away copy is gone or hidden
 
+    def test_capabilities_are_read_again_after_login(self):
+        class Conn:
+            capabilities = ('IMAP4REV1', 'AUTH=PLAIN')
+
+            def capability(self):
+                return 'OK', [b'IMAP4rev1 UIDPLUS MOVE']
+        conn = Conn()
+        imap.refresh_capabilities(conn)
+        self.assertEqual(conn.capabilities, ('IMAP4REV1', 'UIDPLUS', 'MOVE'))
+        conn.capability = lambda: ('NO', [None])
+        imap.refresh_capabilities(conn)
+        self.assertEqual(conn.capabilities, ('IMAP4REV1', 'UIDPLUS', 'MOVE'))
+
     def test_reply_draft_goes_to_the_mailbox_drafts_folder(self):
         d = self.tool('mail_draft', caller='agent:main', reply_to_id='inbox.7.1', body='Yes, noon.')
         self.assertEqual((d['draft']['to'], d['draft']['subject'], d['sent']), (['anna@example.com'], 'Re: Lunch on Friday', False))
