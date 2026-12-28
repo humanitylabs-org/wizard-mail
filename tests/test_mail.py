@@ -619,6 +619,7 @@ class HttpTests(Base):
         path = self.app.config.data_dir / 'switches.json'
         path.write_text(json.dumps({'agent-inbox-events': False, 'connect-gmail-in-mail': False, 'on-box-store': False,
                                      'list-redesign': False, 'quiet-newsletters': True, 'imap-accounts': True, 'soft-rows': False,
+                                     'compact-reader': False,
                                      'drafts-waiting': True}))
         server.clear_retired_switches(self.app.config)
         self.assertEqual(json.loads(path.read_text()), {'drafts-waiting': True})
@@ -633,13 +634,17 @@ class HttpTests(Base):
         sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'soft-rows', 'on': False}, headers=sw)[0], 404)
 
+    def test_compact_reader_is_on_with_no_switch(self):
+        # wizard-mail#82: the compact phone reader ships on for everyone; the switch compact-reader is gone.
+        sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
+        self.assertEqual(self.req('POST', '/api/switches', {'id': 'compact-reader', 'on': False}, headers=sw)[0], 404)
+
     def test_switches_contract(self):
         sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
-                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
-                          ('compact-reader', False, ['humanitylabs-org/wizard-mail#82'])])
+                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11'])])
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)
         self.assertEqual((status, doc['switches'][0]['on']), (200, True))

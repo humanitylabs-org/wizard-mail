@@ -1,8 +1,8 @@
-// wizard-mail issue 82 (switch compact-reader): on a phone the message comes right after one compact header, and Reply,
+// wizard-mail issue 82: on a phone the message comes right after one compact header, and Reply,
 // Archive and More are the one bar. Runs the real Wizard phone shell (SHELL_DIR = a wizard-ux checkout) with Mail's web/
 // over a stand-in API with made-up mail, inside Playwright (no ports): 320, 393 and 412 px with a 0 and a 34 px safe area,
-// larger text and rotation, then Mail on its own at desktop widths, where the split view must be the same on and off.
-// SHOTS=<dir> saves pictures; SWITCH=0 runs only the off picture; QUICK=1 one phone. Exit 0 holds, 1 broken, 77 cannot run.
+// larger text and rotation, then Mail on its own at desktop widths, where the split view keeps its own buttons.
+// SHOTS=<dir> saves pictures; QUICK=1 one phone. Exit 0 holds, 1 broken, 77 cannot run.
 const {createRequire} = require('module');
 const fs = require('fs'), path = require('path');
 let chromium; try { ({chromium} = createRequire((process.env.NODE_PATH || __dirname) + '/')('playwright')); } catch (e) { console.log('no playwright'); process.exit(77); }
@@ -25,15 +25,15 @@ const SPECIAL = {
   m28: {from: LONG, subject: 'A very long subject that keeps going, because the person who wrote it wanted to say everything before the message even starts', to: [ME, ...crowd(12)], cc: crowd(3), text: 'Made-up text.\n'.repeat(60) + 'The end.'},
   m27: {from: {name: 'Wide Letters', email: 'wide@letters.example'}, subject: 'Wide', html: `<div style="position:relative;width:640px;height:900px"><div style="position:absolute;left:24px;width:280px">Pinned on the left</div><div style="position:absolute;left:330px;width:290px">Pinned on the right</div></div>`},
 };
-function stub(on) {
-  const flags = {}, state = {on, updates: [], images: []};
+function stub() {
+  const flags = {}, state = {updates: [], images: []};
   const rows = () => Array.from({length: 30}, (_, i) => { const s = SPECIAL['m' + i] || {}; return {id: 'm' + i, account: 'a1', from: s.from || {name: 'Maya Chen', email: 'maya@example.com'}, to: s.to || [ME], subject: s.subject || `Made-up subject ${i}`,
     snippet: '', date: new Date(NOW - (30 - i) * 60000).toISOString(), unread: flags['m' + i] ?? !!s.unread}; }).reverse();
   const handler = async (route, rel) => {
     const json = b => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(b)});
     const q = new URL('https://x.test/' + rel).searchParams;
     if (rel === 'api/accounts') return json({sources: [{id: 'google', name: 'Google', accounts: [{key: 'a1', label: 'Demo', email: ME.email, mail: true, status: 'active'}]}], needs_attention: []});
-    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: [{id: 'compact-reader', on: state.on}]});
+    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: []});
     if (rel.startsWith('api/messages')) return json({messages: rows()});
     if (rel.startsWith('api/message')) {
       const id = q.get('id'), s = SPECIAL[id] || {}, images = q.get('images') === '1';
@@ -68,14 +68,14 @@ function header(tag, l, pics) {
   ok(Math.abs(l.bar.bottom - l.win) < 1 && l.bar.h <= 70, `${tag}: the bar sits at the bottom of Mail`, [l.bar, l.win]);
   ok(!l.small.length, `${tag}: every control is thumb-sized`, l.small);
 }
-async function shell(browser, {w, h = 852, safe = 0, skin = 'nebula', on = true}) {
+async function shell(browser, {w, h = 852, safe = 0, skin = 'nebula'}) {
   const ctx = await browser.newContext({viewport: {width: w, height: h}, isMobile: true, hasTouch: true, deviceScaleFactor: process.env.SHOTS ? 2 : 1});
   await ctx.addInitScript(([app, skin]) => {
     if (window !== top) return;
     localStorage.setItem('wos.coached', 'true'); localStorage.setItem('wos.tour.done', '1'); localStorage.setItem('wux.apps.v1', JSON.stringify([app])); localStorage.setItem('wos.skin', skin);
     localStorage.setItem('wos.skin-tweaks.v1', JSON.stringify({version: 1, preset: 'none', off: {}, mix: {'wizard/app-frame': true}}));
   }, [APP, skin]);
-  const mail = stub(on);
+  const mail = stub();
   await ctx.route('https://x.test/**', async route => {
     const pn = decodeURIComponent(new URL(route.request().url()).pathname), rel = route.request().url().split('/wizard-mail/')[1];
     if (pn.startsWith('/wizard-os-home/')) return serveFile(route, path.join(SHELL, pn.slice(16) || 'index.html'));
@@ -101,8 +101,7 @@ async function phone(browser, opt) {
   const {ctx, p, f, mail, errs} = await shell(browser, opt), last = mail.state.updates;
   // The newsletter with hidden pictures.
   let l = await open(f, p, 'm29');
-  await shot(p, name + (opt.on === false ? '-off' : '-on'));
-  if (opt.on === false) { ok(!l.row && !l.pics && l.cells.join() === 'Reply,Archive,Delete' && l.buttons.includes('Reply all'), `${tag}: switched off, the reader is as it was`, l); console.log('off: message starts at', l.body.top); await ctx.close(); return; }
+  await shot(p, name);
   console.log(tag, 'message starts at', l.body.top, 'of', l.win);
   header(tag, l, true);
   ok(l.cells.join() === 'Reply,Archive,More' && !['Reply all', 'Forward', 'Mark unread', 'Reply in chat', 'Delete'].some(x => l.buttons.includes(x)), `${tag}: Reply, Archive and More, and no second copy`, l.buttons);
@@ -169,19 +168,19 @@ async function phone(browser, opt) {
 }
 // Mail on its own: the split view is pixel for pixel the same on and off; a narrow window gets the compact reader; folders.
 async function desktop(browser) {
-  const show = async (w, on) => {
-    const ctx = await browser.newContext({viewport: {width: w, height: 800}, colorScheme: 'dark', hasTouch: true}), mail = stub(on);
+  const show = async (w) => {
+    const ctx = await browser.newContext({viewport: {width: w, height: 800}, colorScheme: 'dark', hasTouch: true}), mail = stub();
     await ctx.route('https://x.test/**', route => { const rel = route.request().url().split('/wizard-mail/')[1]; return rel !== undefined ? mail(route, decodeURIComponent(rel)) : route.fulfill({status: 404, body: ''}); });
     const p = await ctx.newPage(); await p.goto('https://x.test/wizard-mail/'); await p.waitForSelector('.wm-item'); await p.waitForTimeout(500);
     return {ctx, p, mail};
   };
   for (const w of [1440, 900]) {
-    const pics = [];
-    for (const on of [false, true]) { const {ctx, p} = await show(w, on); for (const id of ['m29', 'm28']) { await open(p, p, id); await p.mouse.move(1, 1); pics.push(await p.locator('.wm-reader').screenshot()); } await shot(p, `desktop-${w}-${on ? 'on' : 'off'}`); await ctx.close(); }
-    ok(pics[0].equals(pics[2]) && pics[1].equals(pics[3]), `desktop ${w}px: the open mail beside the list is the same picture on and off`);
+    const {ctx, p} = await show(w), l = await open(p, p, 'm29'); await shot(p, `desktop-${w}`);
+    ok(!l.row && !l.pics && !l.bar && ['Reply all', 'Forward', 'Mark unread'].every(x => l.buttons.includes(x)), `desktop ${w}px: the open mail beside the list has all its buttons`, l);
+    await ctx.close();
   }
-  for (const w of [650, 500]) { const {ctx, p} = await show(w, true); header(`narrow window ${w}px`, await open(p, p, 'm29'), true); await shot(p, `narrow-${w}`); await ctx.close(); }
-  const {ctx, p, mail} = await show(412, true);
+  for (const w of [650, 500]) { const {ctx, p} = await show(w); header(`narrow window ${w}px`, await open(p, p, 'm29'), true); await shot(p, `narrow-${w}`); await ctx.close(); }
+  const {ctx, p} = await show(412);
   const folder = async (label, cells, items) => {
     await p.locator('.wm-folders button', {hasText: label}).tap(); await p.waitForTimeout(500);
     const l = await open(p, p, 'm28'), got = await more(p, p);
@@ -192,20 +191,14 @@ async function desktop(browser) {
   await folder('Sent', 'Reply,More', 'Reply all,Forward,Mark unread,Delete');
   await folder('Drafts', 'Edit and send,More', 'Delete');
   await folder('Archive', 'Reply,More', 'Reply all,Forward,Mark unread,Delete');
-  // Switched off with a mail open (the Tracker's Try it): the reader goes back with no reload.
-  await open(p, p, 'm29'); mail.state.on = false; await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(500);
-  const l = await p.evaluate(LOOK); ok(!l.row && !l.pics && l.buttons.includes('Forward'), 'switched off with a mail open: back to how it was', l);
   await ctx.close();
 }
 (async () => {
   const browser = await chromium.launch();
   try {
-    if (process.env.SWITCH === '0') await phone(browser, {w: 412, on: false});
-    else {
-      const all = [[320, 0], [320, 34], [393, 0], [393, 34], [412, 0], [412, 34], [393, 34, 'sepia']];
-      for (const [w, safe, skin] of process.env.QUICK === '1' ? [[393, 34]] : all) await phone(browser, {w, safe, skin});
-      await desktop(browser);
-    }
+    const all = [[320, 0], [320, 34], [393, 0], [393, 34], [412, 0], [412, 34], [393, 34, 'sepia']];
+    for (const [w, safe, skin] of process.env.QUICK === '1' ? [[393, 34]] : all) await phone(browser, {w, safe, skin});
+    await desktop(browser);
   } catch (e) { fails.push('probe ran: ' + e.stack); }
   finally { await browser.close(); }
   for (const s of seen) console.log('ok  ', s);
