@@ -484,7 +484,7 @@ html:not([data-wm-reader]) .wm-reader .wm-cr { display: none; }
   html[data-wm-reader][data-presentation="immersive"] .wm-rbb { padding-bottom: calc(8px + 40px + env(safe-area-inset-bottom)); }
   html[data-wm-reader] .wm[data-view="reader"] + .wm-toast { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
   html[data-wm-reader] .wm-rbb .wm-cr svg { stroke-width: 3; }  /* More's three dots */
-  html[data-wm-reader] .wm-rbb .wm-bcell { flex-wrap: wrap; padding-inline: 12px; }  /* large text: the icon goes over the word, never "Arch…" */
+  html[data-wm-reader] .wm-rbb .wm-bcell { flex-wrap: wrap; padding-inline: 6px; }  /* large text: the icon goes over the word, never "Arch…" */
 }
 /* A phone on its side has little height: Back scrolls away with the subject instead of staying over the message. */
 @media (max-height: 420px) { @container wmroot (max-width: 719.98px) { html[data-wm-reader] .wm-rbar { position: static; } } }
