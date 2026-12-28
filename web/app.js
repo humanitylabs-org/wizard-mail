@@ -877,7 +877,7 @@
       f.load().then(u => {
         img.addEventListener('load', fit);
         img.src = u;
-        img.style.cursor = 'zoom-in';
+        img.setAttribute('data-opens', '');
         img.addEventListener('click', () => viewPictures([f], 0));
       }, () => {});
     }
@@ -890,7 +890,7 @@
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
       '<meta name="referrer" content="no-referrer"><base target="_blank"><style>html{color-scheme:light}body{margin:0;padding:18px 20px;background:Canvas;color:CanvasText;' +
       'font:0.9375rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:break-word}img{max-width:100%;height:auto}table{max-width:100%!important}' +
-      'pre{white-space:pre-wrap}.wm-alt{display:inline-block;opacity:.6;font-size:.85em;border:1px dashed GrayText;padding:0 .3em;border-radius:3px}</style></head><body>' +
+      'pre{white-space:pre-wrap}.wm-alt{display:inline-block;opacity:.6;font-size:.85em;border:1px dashed GrayText;padding:0 .3em;border-radius:3px}img[data-opens]{cursor:zoom-in}</style></head><body>' +
       html +
       // Last, so it beats the mail's own `html,body{height:100%;overflow:hidden}`: the page grows with its content (#18).
       '<style>html,body{height:auto!important;min-height:0!important;max-height:none!important;overflow:visible!important}</style></body></html>';
@@ -926,7 +926,7 @@
           const how = WizardMailFit.fit(doc);
           note.hidden = how !== 'stacked' && how !== 'simple';
         }
-        noteText.textContent = original ? 'This is the original. Scroll sideways to see all of it.' : 'This email was too wide, so its layout was changed to fit.';
+        noteText.textContent = original ? 'This is the original.' + (box.scrollWidth > width ? ' Scroll sideways to see all of it.' : '') : 'This email was too wide, so its layout was changed to fit.';
         swap.textContent = original ? 'Fit to screen' : 'Show original';
         size();
         fitted = doc.documentElement.clientWidth;

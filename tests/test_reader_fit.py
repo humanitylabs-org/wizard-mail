@@ -51,7 +51,7 @@ function look() {
     }
   }
   for (const img of doc.images) if (img.getBoundingClientRect().right > width + 1) lost.push('picture');
-  const secret = [...doc.querySelectorAll('div')].some(d => d.textContent.startsWith('SECRETPREHEADER') && d.offsetHeight);
+  const secret = [...doc.querySelectorAll('div')].some(d => d.textContent.startsWith('SECRETPREHEADER') && d.offsetHeight > 2 && getComputedStyle(d).visibility === 'visible');
   const note = document.querySelector('.wm-fitnote');
   return { lost, secret, small: Math.min(...sizes), sideways: doc.documentElement.scrollWidth > width + 1, cut: bottom > frame.offsetHeight + 1,
     note: note.hidden ? '' : note.textContent, links: [...doc.links].map(a => a.href), pictures: doc.images.length, touched: !!doc.querySelector('[style*="min-width: 0px !important"],[style*="all: revert"]'),

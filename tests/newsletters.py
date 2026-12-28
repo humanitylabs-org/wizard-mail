@@ -44,7 +44,8 @@ RTL = ('<div dir="rtl"><table width="640" style="min-width:640px"><tr><td style=
        '<p style="width:620px">\u05d4\u05d2\u05df \u05e0\u05e4\u05ea\u05d7 \u05e9\u05d5\u05d1 \u05d1\u05e9\u05d1\u05ea \u05e2\u05dd \u05e9\u05d1\u05d9\u05dc \u05d7\u05d3\u05e9 \u05dc\u05d9\u05d3 \u05d4\u05de\u05d9\u05dd '
        '\u05d5\u05d1\u05de\u05d4 \u05e7\u05d8\u05e0\u05d4 \u05de\u05ea\u05d7\u05ea \u05dc\u05e2\u05e5 EDGE</p></td></tr></table></div>')
 
-HIDDEN = '<div style="display:none">SECRETPREHEADER one</div><div style="max-height:0;overflow:hidden;white-space:nowrap">SECRETPREHEADER two that is long enough to be far wider than any phone screen in the world</div>'
+HIDDEN = ('<div style="display:none">SECRETPREHEADER one</div><div style="max-height:0;overflow:hidden;white-space:nowrap">SECRETPREHEADER two that is long enough to be far wider than any phone screen in the world</div>'
+          '<div style="visibility:hidden">SECRETPREHEADER three</div><div style="font-size:1px;color:#fff">SECRETPREHEADER four</div>')
 
 NORMAL = f'<h2>A short note</h2><p>{LOREM}</p><ul><li>One</li><li>Two</li></ul><p><a href="https://news.example/ok">A link</a></p>'
 

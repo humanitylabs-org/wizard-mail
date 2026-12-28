@@ -148,8 +148,11 @@
   }
 
   function simple(doc) {
-    const { styles } = seen(doc);
+    const { styles, texts } = seen(doc), shown = new Set();
+    for (const text of texts) for (let el = text.parentElement; el && !shown.has(el); el = el.parentElement) shown.add(el);
     const todo = [...styles.keys()].map(el => {
+      // Text hidden by its size or visibility would come back with the plain style.
+      if (el !== doc.body && !shown.has(el) && el.textContent.trim() && !el.querySelector('img')) return [el, { display: 'none' }];
       const s = { all: 'revert', 'max-width': '100%' };
       if (el === doc.body) {
         Object.assign(s, { margin: '0', padding: '18px 20px', background: 'Canvas', color: 'CanvasText',
