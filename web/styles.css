@@ -73,9 +73,29 @@
 .wm-item { display: flex; gap: var(--wz-space-3, 12px); align-items: flex-start; width: 100%; text-align: left; background: none; border: 0; color: var(--wz-text);
   padding: 10px 8px; border-radius: var(--wz-radius, 12px); cursor: pointer; font: inherit; position: relative; }
 .wm-item + .wm-item::before { content: ''; position: absolute; left: 56px; right: 8px; top: 0; border-top: 1px solid color-mix(in srgb, var(--wz-border) 60%, transparent); }
-.wm-item.on::before, .wm-item.on + .wm-item::before, .wm-item:hover::before, .wm-item:hover + .wm-item::before { border-top-color: transparent; }
-.wm-item:hover { background: color-mix(in srgb, var(--wz-text) 5%, transparent); }
-.wm-item.on { background: var(--wz-accent-soft, color-mix(in srgb, var(--wz-accent) 16%, transparent)); }
+.wm-item.on::before, .wm-item.on + .wm-item::before { border-top-color: transparent; }
+/* Issue 81: unread rows wear a whole-row fill with the contrast of an unread chat: on a dark skin its sheet colour made
+ * solid with a touch of its accent (Nebula: Chats' #231A45), on a light one a wash of its accent, so every skin and Look
+ * brings its own. The fill is the row's background-color; hover and selection are a wash over it, so neither hides it. */
+:root {
+  --wm-unread: color-mix(in srgb, var(--wz-text) 8%, transparent);
+  --wm-hover: color-mix(in srgb, var(--wz-text) 5%, transparent);
+  --wm-picked: var(--wz-accent-soft, color-mix(in srgb, var(--wz-accent) 16%, transparent));
+}
+@supports (color: rgb(from red r g b / 1)) and (color: light-dark(red, red)) {
+  :root { --wm-unread: light-dark(color-mix(in srgb, var(--wz-accent) 13%, transparent), rgb(from color-mix(in srgb, var(--wz-accent) 3%, var(--wz-overlay)) r g b / 1)); }
+}
+.wm-item.unread:not(.wm-swiping) { background-color: var(--wm-unread); }
+/* A row being swiped keeps its solid panel, under the fill when it is unread. */
+.wm-item.unread.wm-swiping { background: linear-gradient(var(--wm-unread), var(--wm-unread)), var(--wz-panel, color-mix(in srgb, var(--wz-text) 8%, var(--wz-base))); }
+/* Hover only where there is a pointer to move away: a touch screen keeps :hover on the last tapped row. */
+@media (hover: hover) {
+  .wm-item:hover:not(.wm-swiping) { background-image: linear-gradient(var(--wm-hover), var(--wm-hover)); }
+  .wm-item:hover::before, .wm-item:hover + .wm-item::before { border-top-color: transparent; }
+}
+.wm-item.on:not(.wm-swiping) { background-image: linear-gradient(var(--wm-picked), var(--wm-picked)); }
+/* The hairline is for two plain rows, or two filled ones; the edge of a fill needs none. */
+.wm-item.unread + .wm-item:not(.unread)::before, .wm-item:not(.unread) + .wm-item.unread::before { border-top-color: transparent; }
 .wm-avatar { flex: none; width: 36px; height: 36px; font-size: .9rem; }
 .wm-itemmain { flex: 1; min-width: 0; display: grid; gap: 1px; }
 .wm-line { display: flex; gap: var(--wz-space-2, 8px); align-items: baseline; min-width: 0; }
@@ -430,31 +450,9 @@ html[data-wm-tabs] .wm-toast { bottom: 76px; }
 .wm-older { min-height: 44px; display: flex; align-items: center; justify-content: center; gap: var(--wz-space-3, 12px); padding: 8px; color: var(--wz-text-muted);
   font-size: var(--wz-text-sm, .8125rem); }
 
-/* Issue 81 (switch soft-rows; app.js loadSwitches sets html[data-wm-soft]). Unread rows wear a whole-row fill with the
- * contrast of an unread chat: on a dark skin its sheet colour made solid with a touch of its accent (Nebula: Chats'
- * #231A45), on a light one a wash of its accent, so every skin and Look brings its own. The fill is the row's
- * background-color; hover and selection are a wash over it, so neither ever hides it. */
-html[data-wm-soft] {
-  --wm-unread: color-mix(in srgb, var(--wz-text) 8%, transparent);
-  --wm-hover: color-mix(in srgb, var(--wz-text) 5%, transparent);
-  --wm-picked: var(--wz-accent-soft, color-mix(in srgb, var(--wz-accent) 16%, transparent));
-}
-@supports (color: rgb(from red r g b / 1)) and (color: light-dark(red, red)) {
-  html[data-wm-soft] { --wm-unread: light-dark(color-mix(in srgb, var(--wz-accent) 13%, transparent), rgb(from color-mix(in srgb, var(--wz-accent) 3%, var(--wz-overlay)) r g b / 1)); }
-}
-html[data-wm-soft] .wm-item:is(:hover, .on):not(.wm-swiping) { background: none; }
-html[data-wm-soft] .wm-item.unread:not(.wm-swiping) { background-color: var(--wm-unread); }
-/* A row being swiped keeps its solid panel, under the fill when it is unread. */
-html[data-wm-soft] .wm-item.unread.wm-swiping { background: linear-gradient(var(--wm-unread), var(--wm-unread)), var(--wz-panel, color-mix(in srgb, var(--wz-text) 8%, var(--wz-base))); }
-/* Hover only where there is a pointer to move away: a touch screen keeps :hover on the last tapped row. */
-@media (hover: hover) { html[data-wm-soft] .wm-item:hover:not(.wm-swiping) { background-image: linear-gradient(var(--wm-hover), var(--wm-hover)); } }
-@media (hover: none) { html[data-wm-soft] .wm-item:hover:not(.on)::before, html[data-wm-soft] .wm-item:hover:not(.on) + .wm-item::before { border-top-color: color-mix(in srgb, var(--wz-border) 60%, transparent); } }
-html[data-wm-soft] .wm-item.on:not(.wm-swiping) { background-image: linear-gradient(var(--wm-picked), var(--wm-picked)); }
-/* The hairline is for two plain rows, or two filled ones; the edge of a fill needs none. */
-html[data-wm-soft] .wm-item.unread + .wm-item:not(.unread)::before, html[data-wm-soft] .wm-item:not(.unread) + .wm-item.unread::before { border-top-color: transparent; }
 /* A sender's initial without a picture: lilac, dusty rose, slate blue, sage, orchid, warm amber, sea glass, each mixed
  * into the skin's base so it is deep on a dark skin and pale on a light one. */
-html[data-wm-soft] .wz-tile[data-tone] { background: color-mix(in srgb, var(--tone) 42%, var(--wz-base)); }
+.wz-tile[data-tone] { background: color-mix(in srgb, var(--tone) 42%, var(--wz-base)); }
 .wz-tile[data-tone="0"] { --tone: #a38ce3; }
 .wz-tile[data-tone="1"] { --tone: #b07c8e; }
 .wz-tile[data-tone="2"] { --tone: #7ea5e2; }

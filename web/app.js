@@ -385,7 +385,6 @@
       const r = await fetch('api/switches', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Switch': '1' } });
       if (r.ok) switches = (await r.json()).switches || [];
     } catch (_) { /* keep the last known switches (off by default) */ }
-    document.documentElement.toggleAttribute('data-wm-soft', switchOn('soft-rows'));  // issue 81: styles.css does the rest
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
@@ -634,7 +633,7 @@
   const AVATAR_PIC = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
   const pictureOf = m => [m.from && m.from.avatar, m.avatar].find(x => typeof x === 'string' && AVATAR_PIC.test(x));
   const brokenPics = new Set();
-  // Issue 81 (switch soft-rows): the initial's colour, one of styles.css's seven tones. It comes from the address, so
+  // Issue 81: the initial's colour, one of styles.css's seven tones. It comes from the address, so
   // one sender has one colour in every row and in the reader. Nobody to name (no recipient) keeps the plain circle.
   const TONES = 7;
   function setTone(box, person) {

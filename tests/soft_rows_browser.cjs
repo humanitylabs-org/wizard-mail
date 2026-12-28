@@ -1,7 +1,7 @@
-// wizard-mail issue 81 (switch soft-rows): unread rows with a whole-row fill, and muted colours behind a sender's
+// wizard-mail issue 81 : unread rows with a whole-row fill, and muted colours behind a sender's
 // initial when there is no picture. Runs the real Wizard phone shell (SHELL_DIR = a wizard-ux checkout) with Mail's web/
 // over a stand-in API with made-up mail, inside Playwright (no ports): 320, 393 and 412 px in Nebula, Sepia (light) and
-// Grove, then Mail on its own at desktop widths. SHOTS=<dir> saves pictures; SWITCH=0 runs only the off picture.
+// Grove, then Mail on its own at desktop widths. SHOTS=<dir> saves pictures.
 // Exit 0 holds, 1 broken, 77 cannot run (no Playwright or no wizard-ux checkout).
 const {createRequire} = require('module');
 const fs = require('fs'), path = require('path');
@@ -22,22 +22,22 @@ const BROKEN = 'data:image/png;base64,AAAA';
 const MAIL = [['Maya Chen', 'MAYA@example.com', false], ['Cedar Workshop', 'post@cedar.example', false], ['Aperture Weekly', 'letters@aperture.example', true],
   ['Jamie Park', 'jamiemail@example.com', false], ['Field Notes', 'noteshello@field.example', true], ['River District', 'news@river.example', false, PIC],
   ['Studio Ledger', 'statementspost@ledger.example', true], ['Broken Photo', 'broken.photo@example.com', false, BROKEN], ['Maya Chen', 'maya@example.com', false], ['The Monday Brief', 'brief@themonday.example', true]];
-function stub(on) {
-  const flags = {}, state = {on};
+function stub() {
+  const flags = {};
   const rows = () => MAIL.map(([name, email, unread, avatar], i) => ({id: 'm' + i, account: 'a1', from: {name, email, ...(avatar ? {avatar} : {})}, to: [{name: 'Me', email: 'me@example.com'}],
     subject: `Made-up subject ${i}`, snippet: 'A made-up preview line.', date: new Date(Date.now() - (MAIL.length - i) * 47 * 60000).toISOString(), unread: flags['m' + i] ?? unread})).reverse();
   const handler = async (route, rel) => {
     const json = b => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(b)});
     const q = new URL('https://x.test/' + rel).searchParams;
     if (rel === 'api/accounts') return json({sources: [{id: 'imap', name: 'Email', accounts: [{key: 'a1', label: 'Demo', email: 'demo@example.com', mail: true, status: 'active'}]}], needs_attention: []});
-    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: [{id: 'soft-rows', on: state.on}]});
+    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: []});
     if (rel.startsWith('api/messages')) return json({messages: q.get('folder') === 'sent' ? rows().slice(0, 4).map(m => ({...m, unread: false, from: m.to[0], to: [{name: m.from.name, email: m.from.email}]})) : rows()});
     if (rel.startsWith('api/message')) { const m = rows().find(x => x.id === q.get('id')); return json({message: {...m, from: {name: m.from.name, email: m.from.email}, cc: [], account_email: 'demo@example.com', body_text: 'Made-up text.'}}); }
     if (rel === 'api/update') { const b = JSON.parse(route.request().postData() || '{}'); if ('read' in b) flags[b.id] = !b.read; return json({ok: true}); }
     if (rel.startsWith('api/')) return json({items: [], messages: [], drafts: []});
     return serveFile(route, path.join(STATIC, rel || 'index.html'));
   };
-  return Object.assign(handler, {state});
+  return handler;
 }
 const ROWS = `(() => [...document.querySelectorAll('.wm-list .wm-item')].map(b => { const s = getComputedStyle(b), a = b.querySelector('.wm-avatar'), w = b.querySelector('.wm-when').getBoundingClientRect(), r = b.getBoundingClientRect();
   return {id: b.dataset.id, unread: b.classList.contains('unread'), bg: s.backgroundColor, wash: s.backgroundImage, h: r.height, right: w.right, dot: getComputedStyle(b.querySelector('.wm-udot')).backgroundColor,
@@ -76,7 +76,7 @@ async function openAndBack(p, f, id, back, touch) {
   if (back) { const b = f.locator('.wm-back:visible, .wm-close:visible').first(); await (touch ? b.tap() : b.click()); await f.waitForSelector('.wm[data-view="list"]', {timeout: 5000}); await p.waitForTimeout(500); }
   return tone;
 }
-async function phone(browser, w, skin, on = true) {
+async function phone(browser, w, skin) {
   const tag = `${w}px ${skin}`;
   const ctx = await browser.newContext({viewport: {width: w, height: 852}, isMobile: true, hasTouch: true, deviceScaleFactor: process.env.SHOTS ? 2 : 1});
   await ctx.addInitScript(([app, skin]) => {
@@ -85,7 +85,7 @@ async function phone(browser, w, skin, on = true) {
     localStorage.setItem('wos.skin', skin);
     localStorage.setItem('wos.skin-tweaks.v1', JSON.stringify({version: 1, preset: 'none', off: {}, mix: {'wizard/app-frame': true}}));
   }, [APP, skin]);
-  const mail = stub(on);
+  const mail = stub();
   await ctx.route('https://x.test/**', async route => {
     const pn = decodeURIComponent(new URL(route.request().url()).pathname), rel = route.request().url().split('/wizard-mail/')[1];
     if (pn.startsWith('/wizard-os-home/')) return serveFile(route, path.join(SHELL, pn.slice(16) || 'index.html'));
@@ -104,8 +104,7 @@ async function phone(browser, w, skin, on = true) {
   for (let i = 0; i < 40 && !f; i++) { await p.waitForTimeout(400); f = p.frames().find(x => x.url().includes('/wizard-mail/')); }
   if (!f) { ok(false, `${tag}: Mail opened`); await ctx.close(); return; }
   await f.waitForSelector('.wm-item'); await p.waitForTimeout(7000);  // the shell's coach tip lies over Back until then
-  await shot(p, `phone-${w}-${skin}-${on ? 'on' : 'off'}`);
-  if (!on) { console.log('off', JSON.stringify((await f.evaluate(ROWS)).slice(0, 3))); if (process.env.SWITCH === '0') { await openAndBack(p, f, 'm8', true, true); console.log('off, read row after Back', JSON.stringify(by(await f.evaluate(ROWS), 'm8'))); } await ctx.close(); return; }
+  await shot(p, `phone-${w}-${skin}`);
   const before = await check(tag, f, skin);
   // A read row keeps nothing after a tap and Back; an unread one loses its fill and dot, and Mark unread brings both back.
   const tone = await openAndBack(p, f, 'm8', true, true);
@@ -133,7 +132,7 @@ async function phone(browser, w, skin, on = true) {
 async function desktop(browser, w, scheme) {
   const tag = `desktop ${w}px ${scheme}`;
   const ctx = await browser.newContext({viewport: {width: w, height: 800}, colorScheme: scheme});
-  const mail = stub(true);
+  const mail = stub();
   await ctx.route('https://x.test/**', route => { const rel = route.request().url().split('/wizard-mail/')[1]; return rel !== undefined ? mail(route, decodeURIComponent(rel)) : route.fulfill({status: 404, body: ''}); });
   const p = await ctx.newPage(), errs = [];
   p.on('pageerror', e => errs.push(e.message));
@@ -152,10 +151,6 @@ async function desktop(browser, w, scheme) {
   await p.keyboard.press('Shift+Tab'); await p.keyboard.press('Tab');
   const ring = await p.evaluate(() => { const a = document.activeElement; return a.classList.contains('wm-item') ? getComputedStyle(a).outlineStyle : 'not a row'; });
   ok(ring === 'solid', `${tag}: keyboard focus shows its ring on a row`, ring);
-  // Off again (the Tracker's Try it): the page goes back to how it was, with no reload.
-  mail.state.on = false; await p.evaluate(() => document.dispatchEvent(new Event('visibilitychange'))); await p.waitForTimeout(500); await p.mouse.move(1, 1);
-  const off = await p.evaluate(ROWS), plain = await p.evaluate(() => { const t = document.createElement('span'); t.className = 'wz-tile'; document.body.append(t); const c = getComputedStyle(t).backgroundColor; t.remove(); return c; });
-  ok(off.every(x => CLEAR.test(x.bg) && x.tone === plain), `${tag}: switched off, no fill and no colours`, [plain, ...off.map(x => [x.id, x.bg, x.tone])]);
   ok(!errs.length, `${tag}: no page errors`, errs.slice(0, 3));
   await ctx.close();
 }
@@ -167,13 +162,10 @@ async function check1(tag, p) {
 (async () => {
   const browser = await chromium.launch();
   try {
-    if (process.env.SWITCH === '0') await phone(browser, 412, 'nebula', false);
-    else {
-      const quick = process.env.QUICK === '1';
-      for (const w of quick ? [393] : [320, 393, 412]) await phone(browser, w, 'nebula');
-      for (const skin of quick ? ['sepia'] : ['sepia', 'obsidian-light', 'grove', 'tide', 'ember', 'signal', 'obsidian']) await phone(browser, 393, skin);
-      for (const w of quick ? [1440] : [1440, 900]) for (const s of ['dark', 'light']) await desktop(browser, w, s);
-    }
+    const quick = process.env.QUICK === '1';
+    for (const w of quick ? [393] : [320, 393, 412]) await phone(browser, w, 'nebula');
+    for (const skin of quick ? ['sepia'] : ['sepia', 'obsidian-light', 'grove', 'tide', 'ember', 'signal', 'obsidian']) await phone(browser, 393, skin);
+    for (const w of quick ? [1440] : [1440, 900]) for (const s of ['dark', 'light']) await desktop(browser, w, s);
   } catch (e) { fails.push('probe ran: ' + e.message); }
   finally { await browser.close(); }
   for (const s of seen) console.log('ok  ', s);
