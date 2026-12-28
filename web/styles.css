@@ -1,4 +1,4 @@
-/* Wizard Mail: app-specific styles on the Wizard kit (wizard-tokens.css / wizard-ui.css). Only kit variables, no colours (sender tones at the end excepted). */
+/* Wizard Mail: app-specific styles on the Wizard kit (wizard-tokens.css / wizard-ui.css). Only kit variables, no colours (sender tones near the end excepted). */
 [hidden] { display: none !important; }
 /* Standalone light preview: the pinned tokens are dark-only, so sheets need a light overlay of their own. */
 @media (prefers-color-scheme: light) { html:not([data-color-scheme]) { --wz-overlay: color-mix(in srgb, var(--wz-base) 94%, transparent); } }
@@ -462,3 +462,47 @@ html[data-wm-soft] .wz-tile[data-tone] { background: color-mix(in srgb, var(--to
 .wz-tile[data-tone="4"] { --tone: #a77dbd; }
 .wz-tile[data-tone="5"] { --tone: #b39662; }
 .wz-tile[data-tone="6"] { --tone: #7dbdb8; }
+
+/* Issue 82 (switch compact-reader; app.js loadSwitches sets html[data-wm-reader]). While an open mail covers the list,
+ * the message comes first: Back, the subject, one sender row, one line for hidden pictures, and one bar at the bottom
+ * with Reply, Archive and More. renderReader draws both sets: .wm-cr shows only here, .wm-std everywhere else. */
+html:not([data-wm-reader]) .wm-reader .wm-cr { display: none; }
+@container wmroot (min-width: 720px) { .wm-reader .wm-cr { display: none; } }
+@container wmroot (max-width: 719.98px) {
+  html[data-wm-reader] .wm-reader .wm-std { display: none; }
+  html[data-wm-reader] .wm-reader { display: flex; flex-direction: column; }
+  html[data-wm-reader] .wm-reader > .wm-rbody { flex: 1 0 auto; padding-top: var(--wz-space-3, 12px); }
+  html[data-wm-reader] .wm-reader > .wm-rbody:has(> .wm-picline) { padding-top: 0; }
+  html[data-wm-reader] .wm-rbar { padding-inline: var(--wz-space-4, 16px); padding-bottom: 0; }
+  html[data-wm-reader]:not([data-presentation="immersive"]) .wm-rbar { padding-top: 0; }
+  html[data-wm-reader] .wm-rbar .wm-back { min-height: 44px; padding-inline: 0 12px; justify-content: flex-start; color: var(--wz-accent); }
+  html[data-wm-reader] .wm-rhead { margin: 0 var(--wz-space-4, 16px); padding: var(--wz-space-3, 12px) 0 0; border-bottom: 1px solid var(--line); }
+  html[data-wm-reader] .wm-rsubj { margin-bottom: 2px; }
+  html[data-wm-reader] .wm-rbb { display: grid; grid-auto-columns: auto; justify-content: space-around; position: sticky; bottom: 0; z-index: 2; margin-top: auto; border-top: 1px solid var(--line);
+    padding: 6px var(--pad) 8px; background: var(--wz-panel, color-mix(in srgb, var(--wz-text) 10%, var(--wz-base))); }
+  html[data-wm-reader]:not(.wz-hosted) .wm-rbb { padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+  html[data-wm-reader][data-presentation="immersive"] .wm-rbb { padding-bottom: calc(8px + 40px + env(safe-area-inset-bottom)); }
+  html[data-wm-reader] .wm[data-view="reader"] + .wm-toast { bottom: calc(76px + env(safe-area-inset-bottom, 0px)); }
+  html[data-wm-reader] .wm-rbb .wm-cr svg { stroke-width: 3; }  /* More's three dots */
+  html[data-wm-reader] .wm-rbb .wm-bcell { flex-wrap: wrap; padding-inline: 12px; }  /* large text: the icon goes over the word, never "Arch…" */
+}
+/* A phone on its side has little height: Back scrolls away with the subject instead of staying over the message. */
+@media (max-height: 420px) { @container wmroot (max-width: 719.98px) { html[data-wm-reader] .wm-rbar { position: static; } } }
+.wm-rsum { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 48px; padding: 0; color: var(--wz-text); text-align: left; }
+.wm-rsum b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.wm-rsum .wm-rwhen { margin-left: auto; padding-left: 6px; white-space: nowrap; }
+.wm-rsum .wm-avatar { width: 32px; height: 32px; margin-right: 4px; border-radius: 50%; overflow: hidden; font-size: .875rem; font-weight: 650; }
+.wm-rsum .wm-apic { display: block; width: 100%; height: 100%; object-fit: cover; }
+.wm-rsum:focus-visible, .wm-pichid:focus-visible, .wm-picshow:focus-visible { outline: 2px solid var(--wz-accent); outline-offset: 2px; border-radius: var(--wz-radius-sm, 8px); }
+.wm-chev { flex: none; width: 16px; height: 16px; fill: none; stroke: var(--wz-text-muted); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; transition: transform .15s; }
+[aria-expanded="true"] > .wm-chev { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .wm-chev { transition: none; } }
+.wm-rdetails { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 12px; margin: 0; padding: 4px 0 12px; font-size: var(--wz-text-sm, .8125rem); }
+.wm-rdetails dt { color: var(--wz-text-muted); }
+.wm-rdetails dd { margin: 0; color: var(--wz-text-secondary); overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.wm-picline { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; column-gap: 12px; min-height: 44px; font-size: var(--wz-text-sm, .8125rem); }
+.wm-picline > button { min-height: 44px; }
+.wm-pichid { display: inline-flex; align-items: center; gap: 6px; color: var(--wz-text-secondary); }
+.wm-pichid svg:not(.wm-chev) { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.wm-picshow { color: var(--wz-accent); font-weight: 600; }
+.wm-picwhy { flex: 1 0 100%; margin: 0; padding-bottom: 10px; color: var(--wz-text-secondary); }

@@ -17,6 +17,9 @@
     archive: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v4H4zM5.5 9v10h13V9M10 13h4"/></svg>',
     trash: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 7h14M10 7V4.5h4V7M6.5 7l1 13h9l1-13"/></svg>',
     inbox: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 13l2.5-8h11L20 13v6H4zM4 13h5l1 2h4l1-2h5"/></svg>',
+    more: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"/></svg>',
+    chevron: '<svg class="wm-chev" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>',
+    nopics: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M3 3l18 18"/></svg>',
   };
 
   // ---------- small helpers ----------
@@ -386,6 +389,7 @@
       if (r.ok) switches = (await r.json()).switches || [];
     } catch (_) { /* keep the last known switches (off by default) */ }
     document.documentElement.toggleAttribute('data-wm-soft', switchOn('soft-rows'));  // issue 81: styles.css does the rest
+    document.documentElement.toggleAttribute('data-wm-reader', switchOn('compact-reader'));  // issue 82: so does it here
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
@@ -445,9 +449,10 @@
   function pickFolder(id, unread) { state.folder = id; if (unread !== undefined) state.unread = unread; else if (id !== 'inbox') state.unread = false; renderSide(); load(true); }
   let sheet = null;
   function openSheet(title, ...children) {
-    if (!sheet) { sheet = el('dialog', null, 'wz-sheet wm-sheet', { 'aria-label': title }); document.body.append(sheet); }
+    // A closed sheet is never opened again: its close event may still be on its way, and would end the new one's work.
+    if (!sheet || !sheet.open) { if (sheet) sheet.remove(); sheet = el('dialog', null, 'wz-sheet wm-sheet'); document.body.append(sheet); }
     sheet.setAttribute('aria-label', title);
-    sheet.replaceChildren(el('h2', title), ...children);
+    sheet.replaceChildren(...sheet.querySelectorAll(':scope > .wz-sheet-grip, :scope > .wz-sheet-x'), el('h2', title), ...children);
     window.WzSheet.open(sheet);
   }
   function closeSheet() { if (sheet && sheet.open) window.WzSheet.close(sheet); }
@@ -645,17 +650,17 @@
     box.dataset.tone = h % TONES;
   }
   function avatar(m, name) {
-    const box = el('span', null, 'wz-tile wm-avatar', { 'aria-hidden': 'true' });
     const outgoing = state.folder === 'sent' || state.folder === 'drafts';
-    const pic = pictureOf(m);
-    if (pic && !outgoing) {
-      const img = el('img', null, 'wm-apic', { src: pic, alt: '', decoding: 'async' });
-      img.onerror = () => { brokenPics.add(pic); img.remove(); box.textContent = initial(name); setTone(box, m.from); };
-      box.append(img);
-    } else {
-      box.textContent = initial(name.replace(/^To /, ''));
-      setTone(box, outgoing ? (m.to || [])[0] : m.from);
-    }
+    return face(outgoing ? null : pictureOf(m), name.replace(/^To /, ''), outgoing ? (m.to || [])[0] : m.from);
+  }
+  // The one round picture of a person, in a list row and in the phone reader: the picture, else the coloured initial.
+  function face(pic, name, person) {
+    const box = el('span', null, 'wz-tile wm-avatar', { 'aria-hidden': 'true' });
+    const letter = () => { box.textContent = initial(name); setTone(box, person); };
+    if (!pic) { letter(); return box; }
+    const img = el('img', null, 'wm-apic', { src: pic, alt: '', decoding: 'async' });
+    img.onerror = () => { brokenPics.add(pic); img.remove(); letter(); };
+    box.append(img);
     return box;
   }
   function readRow(row) {
@@ -701,6 +706,8 @@
       api('api/update', { account: m.account, id: m.id, read: true }).then(() => readOne(m)).catch(() => {});
     }
   }
+  // One reader for every width. With the switch compact-reader (issue 82) and the message over the list, styles.css shows
+  // the .wm-cr parts (one sender row, one pictures line, More) and hides the .wm-std ones; otherwise the other way round.
   function renderReader(m, v) {
     dropFiles();
     const msg = v.message;
@@ -711,46 +718,61 @@
     x.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
     // Phone: Reply, Archive and Delete also sit in a bottom bar under his thumb; the copies above hide there.
     const thumb = el('div', null, 'wm-rbb');
-    const cell = (label, icon, fn) => { const c = button('', fn, 'wm-bcell'); c.innerHTML = icon; c.append(el('span', label)); thumb.append(c); };
+    const cell = (label, icon, fn, cls = '') => { const c = button('', fn, ('wm-bcell ' + cls).trim()); c.innerHTML = icon; c.append(el('span', label)); thumb.append(c); return c; };
+    const extra = [];  // [label, action]: what More holds
     if (state.folder === 'drafts') {
       const edit = () => compose({ mode: 'draft', from: m.account, msg });
-      bar.append(button('Edit and send', edit, 'wz-button wm-dup'));
+      bar.append(button('Edit and send', edit, 'wz-button wm-dup wm-std'));
       cell('Edit and send', ICON.edit, edit);
     } else {
       const reply = () => compose({ mode: 'reply', from: m.account, msg });
-      bar.append(button('Reply', reply, 'wz-button wm-dup'),
-        button('Reply all', () => compose({ mode: 'all', from: m.account, msg }), 'wz-button secondary'),
-        button('Forward', () => compose({ mode: 'forward', from: m.account, msg }), 'wz-button secondary'));
+      const all = () => compose({ mode: 'all', from: m.account, msg });
+      const forward = () => compose({ mode: 'forward', from: m.account, msg });
+      bar.append(button('Reply', reply, 'wz-button wm-dup wm-std'),
+        button('Reply all', all, 'wz-button secondary wm-std'),
+        button('Forward', forward, 'wz-button secondary wm-std'));
       cell('Reply', ICON.reply, reply);
+      const account = mailAccounts().find(a => a.key === m.account);
+      if (alsoOn(msg, account ? account.email : msg.account_email).length) extra.push(['Reply all', all]);
+      extra.push(['Forward', forward]);
     }
-    const more = el('div', null, 'wm-ractions');
+    const more = el('div', null, 'wm-ractions wm-std');
     if (canArchive()) {
       const archive = () => archiveIt(m);
       more.append(button('Archive', archive, 'wz-chip wm-dup'));
       cell('Archive', ICON.archive, archive);
     }
+    let del = null;
     if (state.folder === 'trash') {
       const back = () => change(m, { trashed: false }, 'Moved to Inbox', { trashed: true });
       more.append(button('Move to Inbox', back, 'wz-chip wm-dup'));
       cell('To Inbox', ICON.inbox, back);
     } else {
-      const del = () => change(m, { trashed: true }, 'Moved to Trash', { trashed: false });
+      del = () => change(m, { trashed: true }, 'Moved to Trash', { trashed: false });
       more.append(button('Delete', del, 'wz-chip wm-dup'));
-      cell('Delete', ICON.trash, del);
+      cell('Delete', ICON.trash, del, 'wm-std');
     }
-    if (state.folder !== 'drafts') more.append(button('Mark unread', () => markUnread(m), 'wz-chip'));
+    if (state.folder !== 'drafts') {
+      const unread = () => markUnread(m);
+      more.append(button('Mark unread', unread, 'wz-chip'));
+      extra.push(['Mark unread', unread]);
+    }
     // Reply in chat: this email as context in an unsent Chats draft to the owner's agent. Named apart from the
     // email Reply above. In this row so it shows at every width without crowding the phone bar; shown only on
     // shells that have the shared draft (older Wizards just don't show it).
     if (v.context && typeof window.WizardApp?.nav?.openContextDraft === 'function') {
-      more.append(button('Reply in chat', () => replyInChat(v.context), 'wz-chip wm-chat'));
+      const chat = () => replyInChat(v.context);
+      more.append(button('Reply in chat', chat, 'wz-chip wm-chat'));
+      extra.push(['Reply in chat', chat]);
     }
+    if (del) extra.push(['Delete', del]);
+    cell('More', ICON.more, () => moreSheet(extra), 'wm-cr').setAttribute('aria-haspopup', 'dialog');
     const head = el('header', null, 'wm-rhead');
     head.append(el('h2', msg.subject || '(no subject)', 'wm-rsubj'));
-    const from = el('div', null, 'wm-rfrom');
+    const from = el('div', null, 'wm-rfrom wm-std');
     const tile = el('span', initial(who(msg.from)), 'wz-tile', { 'aria-hidden': 'true' });
-    const pic = pictureOf(msg) || pictureOf(m);
-    if (!pic || brokenPics.has(pic)) setTone(tile, msg.from);  // a sender with a picture keeps the plain tile here
+    const pic = [pictureOf(msg), pictureOf(m)].find(p => p && !brokenPics.has(p));
+    if (!pic) setTone(tile, msg.from);  // a sender with a picture keeps the plain tile here
     from.append(tile);
     const lines = el('div', null, 'wm-rpeople');
     const sender = el('b', who(msg.from) || '(unknown sender)');
@@ -760,13 +782,21 @@
     const mine = [...(msg.to || []), ...(msg.cc || [])].some(p => (p.email || '').toLowerCase() === msg.account_email);
     lines.append(el('small', (to.length ? 'To ' + to.join(', ') : '') + (msg.account_email && !mine && mailAccounts().length > 1 ? `  ·  in ${msg.account_email}` : ''), 'wm-rto'));
     from.append(lines, el('time', when(msg.date, true), 'wm-rwhen', { datetime: msg.date || '' }));
-    head.append(from, more);
+    head.append(from, ...senderRow(msg, pic), more);
     const body = el('div', null, 'wm-rbody');
     if (v.images_blocked && !v.images_shown) {
-      const note = el('div', null, 'wm-imgnote');
-      note.append(el('span', 'Pictures from the internet are hidden, so the sender can\'t see that you opened this.'),
-        button('Show pictures', () => openMessage(m, true), 'wz-button secondary small'));
-      body.append(note);
+      const why = 'Pictures from the internet are hidden, so the sender can\'t see that you opened this.';
+      const show = () => openMessage(m, true);
+      const note = el('div', null, 'wm-imgnote wm-std');
+      note.append(el('span', why), button('Show pictures', show, 'wz-button secondary small'));
+      const line = el('div', null, 'wm-picline wm-cr');
+      const about = el('p', why, 'wm-picwhy');
+      const hidden = opener('wm-pichid', about);
+      hidden.innerHTML = ICON.nopics;
+      hidden.append(el('span', 'Pictures hidden'));
+      hidden.insertAdjacentHTML('beforeend', ICON.chevron);
+      line.append(hidden, button('Show pictures', show, 'wm-picshow'), about);
+      body.append(note, line);
     }
     const files = attachmentFiles(m, msg);
     if (v.html) body.append(htmlFrame(v.html, v.images_shown, files));
@@ -776,6 +806,51 @@
     bar.append(x);
     reader.replaceChildren(bar, head, body, thumb);
     reader.scrollTop = 0;
+  }
+  // A button that opens and closes `box`, which starts closed.
+  function opener(cls, box) {
+    box.hidden = true;
+    const b = button('', () => { box.hidden = !box.hidden; b.setAttribute('aria-expanded', String(!box.hidden)); }, cls, { 'aria-expanded': 'false' });
+    return b;
+  }
+  // The phone reader's one sender row (issue 82), and what a tap on it opens: full addresses, date and account.
+  function senderRow(msg, pic) {
+    const name = who(msg.from) || '(unknown sender)';
+    const box = el('dl', null, 'wm-rdetails wm-cr');
+    const full = p => p.name && p.email ? `${p.name} <${p.email}>` : who(p);
+    const line = (label, values) => {
+      const list = values.filter(Boolean);
+      if (!list.length) return;
+      const dd = el('dd');
+      dd.append(...list.map(t => el('div', t)));
+      box.append(el('dt', label), dd);
+    };
+    line('From', [full(msg.from || {})]);
+    line('To', (msg.to || []).map(full));
+    line('Cc', (msg.cc || []).map(full));
+    line('Date', [when(msg.date, true)]);
+    line('Account', [msg.account_email]);
+    const row = opener('wm-rsum wm-cr', box);
+    row.append(face(pic, name, msg.from), el('b', name));
+    row.insertAdjacentHTML('beforeend', ICON.chevron);
+    row.append(el('time', when(msg.date), 'wm-rwhen', { datetime: msg.date || '' }));
+    return [row, box];
+  }
+  // Everything but the bar's own actions. A mail that was made to fit (issue 80) also offers its other layout here.
+  function moreSheet(items) {
+    const list = el('div', null, 'wz-list');
+    const add = (label, fn, sub) => {
+      const main = el('span', null, 'wz-main');
+      main.append(el('b', label));
+      if (sub) main.append(el('small', sub));
+      const r = button('', () => { closeSheet(); fn(); }, 'wz-row');
+      r.append(main);
+      list.append(r);
+    };
+    for (const [label, fn] of items) add(label, fn);
+    const fit = reader.querySelector('.wm-fitnote:not([hidden])');
+    if (fit) add(fit.querySelector('button').textContent, () => fit.querySelector('button').click(), fit.querySelector('span').textContent);
+    openSheet('More', list);
   }
   // Synchronous inside the tap (user activation): the context came with the message, nothing is fetched here.
   function replyInChat(ctx) {
@@ -919,7 +994,7 @@
     box.append(frame);
     // A mail wider than the reader is made to fit (readerfit.js, #80). When that changed the sender's design, this line
     // offers the original, which then scrolls sideways in its own box.
-    const note = el('div', null, 'wm-imgnote wm-fitnote');
+    const note = el('div', null, 'wm-imgnote wm-fitnote wm-std');
     const noteText = el('span');
     const swap = button('', () => { original = !original; lay(); }, 'wz-button secondary small');
     note.append(noteText, swap);
@@ -1137,6 +1212,10 @@
     const text = String(msg.body_text || '').split('\n').map(l => '> ' + l).join('\n');
     return `\n\nOn ${when(msg.date, true)}, ${who(msg.from)} wrote:\n${text}`;
   }
+  // Who Reply all adds to a plain reply: everyone on the mail but the sender and this account.
+  function alsoOn(msg, me) {
+    return [...(msg.to || []), ...(msg.cc || [])].map(p => p.email).filter(e => e && e.toLowerCase() !== me && e !== (msg.from || {}).email);
+  }
   const MAX_FILES = 10, MAX_BYTES = 18 * 1048576;  // what the Google/Microsoft apps take on one draft
   function compose(opts = {}) {
     const accounts = mailAccounts();
@@ -1151,7 +1230,7 @@
       replyTo = msg.id;
       to = msg.from && msg.from.email ? [msg.from.email] : [];
       if (opts.mode === 'all') {
-        cc = [...(msg.to || []), ...(msg.cc || [])].map(p => p.email).filter(e => e && e.toLowerCase() !== me && !to.includes(e));
+        cc = alsoOn(msg, me);
       }
       subject = /^re:/i.test(msg.subject || '') ? msg.subject : `Re: ${msg.subject || ''}`.trim();
       // Outlook adds the quoted message to a reply itself; Gmail drafts carry what we write.
@@ -1292,7 +1371,7 @@
     }
     openSheet(title, form);
     sheet.classList.add('wm-composer');
-    sheet.addEventListener('close', function onClose() { sheet.removeEventListener('close', onClose); sheet.classList.remove('wm-composer'); release(); });
+    sheet.addEventListener('close', release, { once: true });
     (to.length ? bodyIn : toIn).focus();
     if (to.length) { bodyIn.setSelectionRange(0, 0); }
   }
