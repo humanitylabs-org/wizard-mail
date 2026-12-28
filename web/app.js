@@ -388,7 +388,6 @@
       const r = await fetch('api/switches', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Switch': '1' } });
       if (r.ok) switches = (await r.json()).switches || [];
     } catch (_) { /* keep the last known switches (off by default) */ }
-    document.documentElement.toggleAttribute('data-wm-reader', switchOn('compact-reader'));  // issue 82: styles.css does the rest
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
@@ -705,7 +704,7 @@
       api('api/update', { account: m.account, id: m.id, read: true }).then(() => readOne(m)).catch(() => {});
     }
   }
-  // One reader for every width. With the switch compact-reader (issue 82) and the message over the list, styles.css shows
+  // One reader for every width. With the message over the list (issue 82), styles.css shows
   // the .wm-cr parts (one sender row, one pictures line, More) and hides the .wm-std ones; otherwise the other way round.
   function renderReader(m, v) {
     dropFiles();
