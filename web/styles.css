@@ -102,6 +102,7 @@
 .wm-ractions { display: flex; gap: 6px; flex-wrap: wrap; margin-top: var(--wz-space-3, 12px); }
 .wm-rbody { padding: 0 var(--wz-space-4, 16px) var(--wz-space-5, 24px); }
 .wm-frame { display: block; width: 100%; min-height: 120px; border: 0; border-radius: var(--wz-radius, 12px); overflow: hidden; }
+.wm-framebox.wm-original { overflow-x: auto; -webkit-overflow-scrolling: touch; }
 .wm-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.55; }
 .wm-imgnote { display: flex; gap: var(--wz-space-2, 8px); align-items: center; justify-content: space-between; flex-wrap: wrap; margin-bottom: var(--wz-space-3, 12px);
   padding: var(--wz-space-2, 8px) var(--wz-space-3, 12px); border-radius: var(--wz-radius, 12px); background: color-mix(in srgb, var(--wz-text) 7%, transparent);
