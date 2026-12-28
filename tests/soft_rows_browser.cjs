@@ -71,9 +71,9 @@ async function check(tag, f, skin) {
 const readerTone = f => f.evaluate(() => { const t = document.querySelector('.wm-rfrom .wz-tile'); return t && getComputedStyle(t).backgroundColor; });
 async function openAndBack(p, f, id, back, touch) {
   const row = f.locator(`.wm-item[data-id="${id}"]`);
-  await (touch ? row.tap() : row.click()); await f.waitForSelector('.wm-rfrom'); await p.waitForTimeout(400);
+  await (touch ? row.tap() : row.click()); await f.waitForSelector('.wm-rfrom'); await p.waitForTimeout(800);
   const tone = await readerTone(f);
-  if (back) { const b = f.locator('.wm-back:visible, .wm-close:visible').first(); await (touch ? b.tap() : b.click()); await p.waitForTimeout(500); }
+  if (back) { const b = f.locator('.wm-back:visible, .wm-close:visible').first(); await (touch ? b.tap() : b.click()); await f.waitForSelector('.wm[data-view="list"]', {timeout: 5000}); await p.waitForTimeout(500); }
   return tone;
 }
 async function phone(browser, w, skin, on = true) {
@@ -103,7 +103,7 @@ async function phone(browser, w, skin, on = true) {
   let f = null;
   for (let i = 0; i < 40 && !f; i++) { await p.waitForTimeout(400); f = p.frames().find(x => x.url().includes('/wizard-mail/')); }
   if (!f) { ok(false, `${tag}: Mail opened`); await ctx.close(); return; }
-  await f.waitForSelector('.wm-item'); await p.waitForTimeout(process.env.SHOTS ? 7000 : 1500);
+  await f.waitForSelector('.wm-item'); await p.waitForTimeout(7000);  // the shell's coach tip lies over Back until then
   await shot(p, `phone-${w}-${skin}-${on ? 'on' : 'off'}`);
   if (!on) { console.log('off', JSON.stringify((await f.evaluate(ROWS)).slice(0, 3))); if (process.env.SWITCH === '0') { await openAndBack(p, f, 'm8', true, true); console.log('off, read row after Back', JSON.stringify(by(await f.evaluate(ROWS), 'm8'))); } await ctx.close(); return; }
   const before = await check(tag, f, skin);
@@ -121,6 +121,12 @@ async function phone(browser, w, skin, on = true) {
   // A phone keeps :hover on the last tapped row; put it there and see that a read row stays plain.
   await f.locator('.wm-item[data-id="m8"]').hover(); r = by(await f.evaluate(ROWS), 'm8');
   ok(await f.evaluate(() => document.querySelector('.wm-item[data-id="m8"]').matches(':hover')) && CLEAR.test(r.bg) && r.wash === 'none', `${tag}: a hover left behind by a tap shows nothing`, r);
+  const line = id => f.evaluate(id => getComputedStyle(document.querySelector(`.wm-item[data-id="${id}"]`), '::before').borderTopColor, id);
+  ok(!CLEAR.test(await line('m8')) && CLEAR.test(await line('m9')), `${tag}: its hairline stays too, and a fill's edge has none`, [await line('m8'), await line('m9')]);
+  // A row under the finger keeps its solid panel; an unread one keeps its fill as well.
+  await p.mouse.move(1, 1);
+  const swiped = await f.evaluate(() => ['m8', 'm9'].map(id => { const e = document.querySelector(`.wm-item[data-id="${id}"]`); e.classList.add('wm-swiping'); const s = getComputedStyle(e), v = [s.backgroundColor, s.backgroundImage]; e.classList.remove('wm-swiping'); return v; }));
+  ok(swiped.every(v => !CLEAR.test(v[0])) && swiped[0][0] === swiped[1][0] && swiped[0][1] === 'none' && swiped[1][1] !== 'none', `${tag}: a swiped row keeps its solid panel`, swiped);
   ok(!errs.length, `${tag}: no page errors`, errs.slice(0, 3));
   await ctx.close();
 }

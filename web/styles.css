@@ -441,11 +441,14 @@ html[data-wm-soft] {
 @supports (color: rgb(from red r g b / 1)) and (color: light-dark(red, red)) {
   html[data-wm-soft] { --wm-unread: light-dark(color-mix(in srgb, var(--wz-accent) 13%, transparent), rgb(from color-mix(in srgb, var(--wz-accent) 3%, var(--wz-overlay)) r g b / 1)); }
 }
-html[data-wm-soft] .wm-item, html[data-wm-soft] .wm-item:hover { background: none; }
-html[data-wm-soft] .wm-item.unread { background-color: var(--wm-unread); }
+html[data-wm-soft] .wm-item:is(:hover, .on):not(.wm-swiping) { background: none; }
+html[data-wm-soft] .wm-item.unread:not(.wm-swiping) { background-color: var(--wm-unread); }
+/* A row being swiped keeps its solid panel, under the fill when it is unread. */
+html[data-wm-soft] .wm-item.unread.wm-swiping { background: linear-gradient(var(--wm-unread), var(--wm-unread)), var(--wz-panel, color-mix(in srgb, var(--wz-text) 8%, var(--wz-base))); }
 /* Hover only where there is a pointer to move away: a touch screen keeps :hover on the last tapped row. */
-@media (hover: hover) { html[data-wm-soft] .wm-item:hover { background-image: linear-gradient(var(--wm-hover), var(--wm-hover)); } }
-html[data-wm-soft] .wm-item.on { background-image: linear-gradient(var(--wm-picked), var(--wm-picked)); }
+@media (hover: hover) { html[data-wm-soft] .wm-item:hover:not(.wm-swiping) { background-image: linear-gradient(var(--wm-hover), var(--wm-hover)); } }
+@media (hover: none) { html[data-wm-soft] .wm-item:hover:not(.on)::before, html[data-wm-soft] .wm-item:hover:not(.on) + .wm-item::before { border-top-color: color-mix(in srgb, var(--wz-border) 60%, transparent); } }
+html[data-wm-soft] .wm-item.on:not(.wm-swiping) { background-image: linear-gradient(var(--wm-picked), var(--wm-picked)); }
 /* The hairline is for two plain rows, or two filled ones; the edge of a fill needs none. */
 html[data-wm-soft] .wm-item.unread + .wm-item:not(.unread)::before, html[data-wm-soft] .wm-item:not(.unread) + .wm-item.unread::before { border-top-color: transparent; }
 /* A sender's initial without a picture: lilac, dusty rose, slate blue, sage, orchid, warm amber, sea glass, each mixed
