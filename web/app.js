@@ -889,7 +889,7 @@
     const frame = el('iframe', null, 'wm-frame', { title: 'Message', sandbox: 'allow-same-origin allow-popups allow-popups-to-escape-sandbox', referrerpolicy: 'no-referrer' });
     frame.srcdoc = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="${csp}">` +
       '<meta name="referrer" content="no-referrer"><base target="_blank"><style>html{color-scheme:light}body{margin:0;padding:18px 20px;background:Canvas;color:CanvasText;' +
-      'font:0.9375rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:anywhere}img{max-width:100%;height:auto}table{max-width:100%!important}' +
+      'font:0.9375rem/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;overflow-wrap:break-word}img{max-width:100%;height:auto}table{max-width:100%!important}' +
       'pre{white-space:pre-wrap}.wm-alt{display:inline-block;opacity:.6;font-size:.85em;border:1px dashed GrayText;padding:0 .3em;border-radius:3px}</style></head><body>' +
       html +
       // Last, so it beats the mail's own `html,body{height:100%;overflow:hidden}`: the page grows with its content (#18).
@@ -897,22 +897,57 @@
     // The box holds the reader's layout while the frame is measured, so the reader never jumps or loses its scroll.
     const box = el('div', null, 'wm-framebox');
     box.append(frame);
+    // A mail wider than the reader is made to fit (readerfit.js, #80). When that changed the sender's design, this line
+    // offers the original, which then scrolls sideways in its own box.
+    const note = el('div', null, 'wm-imgnote wm-fitnote');
+    const noteText = el('span');
+    const swap = button('', () => { original = !original; lay(); }, 'wz-button secondary small');
+    note.append(noteText, swap);
+    note.hidden = true;
+    let original = false, width = 0, queued = false, lay = () => {};
     frame.addEventListener('load', () => {
       const doc = frame.contentDocument;
       if (!doc) return;
-      const fit = () => {
+      const size = () => {
         const h = frameHeight(frame, box);
         if (h && frame.style.height !== h + 'px') frame.style.height = h + 'px';
       };
-      fit();
+      lay = () => {
+        width = box.clientWidth;
+        if (!width || !doc.body) return;
+        box.classList.toggle('wm-original', original);
+        frame.style.width = original ? Math.max(width, 700) + 'px' : '';
+        if (original) {
+          WizardMailFit.undo(doc);
+          frame.style.width = Math.max(width, 700, doc.documentElement.scrollWidth) + 'px';
+        } else {
+          const how = WizardMailFit.fit(doc);
+          note.hidden = how !== 'stacked' && how !== 'simple';
+        }
+        noteText.textContent = original ? 'This is the original. Scroll sideways to see all of it.' : 'This email was too wide, so its layout was changed to fit.';
+        swap.textContent = original ? 'Fit to screen' : 'Show original';
+        size();
+      };
+      const fit = () => { if (box.clientWidth !== width) lay(); else size(); };
+      // A picture has its size only once it is here; many can arrive together.
+      const picture = () => {
+        if (queued) return;
+        queued = true;
+        requestAnimationFrame(() => { queued = false; if (frame.contentDocument === doc) lay(); });
+      };
+      lay();
       if (frameObserver) frameObserver.disconnect();
       frameObserver = new ResizeObserver(fit);
+      frameObserver.observe(box);
       frameObserver.observe(doc.documentElement);
       if (doc.body) frameObserver.observe(doc.body);
-      for (const img of doc.images) img.addEventListener('load', fit);
-      fillCids(doc, files, fit);
+      for (const img of doc.images) img.addEventListener('load', picture);
+      doc.addEventListener('toggle', picture, true);   // a <details> opened: its text was not measured yet
+      fillCids(doc, files, picture);
     });
-    return box;
+    const out = document.createDocumentFragment();
+    out.append(note, box);
+    return out;
   }
   // The mail's full height, measured with the frame squeezed to 1px so that mail sized to the window (100%, 100vh,
   // centred) shows its natural height instead of the frame's, and never grows without end. Content the mail pins
