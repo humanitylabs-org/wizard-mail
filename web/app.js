@@ -904,7 +904,7 @@
     const swap = button('', () => { original = !original; lay(); }, 'wz-button secondary small');
     note.append(noteText, swap);
     note.hidden = true;
-    let original = false, width = 0, queued = false, lay = () => {};
+    let original = false, width = 0, fitted = 0, queued = false, lay = () => {};
     frame.addEventListener('load', () => {
       const doc = frame.contentDocument;
       if (!doc) return;
@@ -919,31 +919,34 @@
         frame.style.width = original ? Math.max(width, 700) + 'px' : '';
         if (original) {
           WizardMailFit.undo(doc);
+          void frame.offsetWidth;
           frame.style.width = Math.max(width, 700, doc.documentElement.scrollWidth) + 'px';
         } else {
+          void frame.offsetWidth;   // Safari gives the mail its new width only when this page is laid out
           const how = WizardMailFit.fit(doc);
           note.hidden = how !== 'stacked' && how !== 'simple';
         }
         noteText.textContent = original ? 'This is the original. Scroll sideways to see all of it.' : 'This email was too wide, so its layout was changed to fit.';
         swap.textContent = original ? 'Fit to screen' : 'Show original';
         size();
+        fitted = doc.documentElement.clientWidth;
       };
-      const fit = () => { if (box.clientWidth !== width) lay(); else size(); };
-      // A picture has its size only once it is here; many can arrive together.
-      const picture = () => {
+      // On the next frame, once: many pictures can arrive together, and a picture has its size only once it is here.
+      const again = () => {
         if (queued) return;
         queued = true;
         requestAnimationFrame(() => { queued = false; if (frame.contentDocument === doc) lay(); });
       };
+      const fit = () => { if (box.clientWidth !== width || doc.documentElement.clientWidth !== fitted) again(); else size(); };
       lay();
       if (frameObserver) frameObserver.disconnect();
       frameObserver = new ResizeObserver(fit);
       frameObserver.observe(box);
       frameObserver.observe(doc.documentElement);
       if (doc.body) frameObserver.observe(doc.body);
-      for (const img of doc.images) img.addEventListener('load', picture);
-      doc.addEventListener('toggle', picture, true);   // a <details> opened: its text was not measured yet
-      fillCids(doc, files, picture);
+      for (const img of doc.images) img.addEventListener('load', again);
+      doc.addEventListener('toggle', again, true);   // a <details> opened: its text was not measured yet
+      fillCids(doc, files, again);
     });
     const out = document.createDocumentFragment();
     out.append(note, box);
