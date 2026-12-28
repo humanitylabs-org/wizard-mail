@@ -385,6 +385,7 @@
       const r = await fetch('api/switches', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Switch': '1' } });
       if (r.ok) switches = (await r.json()).switches || [];
     } catch (_) { /* keep the last known switches (off by default) */ }
+    document.documentElement.toggleAttribute('data-wm-soft', switchOn('soft-rows'));  // issue 81: styles.css does the rest
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
@@ -631,14 +632,30 @@
   // every time ends at the same x and marking read or unread never moves it.
   // Only a picture the source hands over inline (data:image), so showing a row never fetches anything from outside.
   const AVATAR_PIC = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
+  const pictureOf = m => [m.from && m.from.avatar, m.avatar].find(x => typeof x === 'string' && AVATAR_PIC.test(x));
+  const brokenPics = new Set();
+  // Issue 81 (switch soft-rows): the initial's colour, one of styles.css's seven tones. It comes from the address, so
+  // one sender has one colour in every row and in the reader. Nobody to name (no recipient) keeps the plain circle.
+  const TONES = 7;
+  function setTone(box, person) {
+    const id = String((person && (person.email || person.name)) || '').trim().toLowerCase();
+    if (!id) return;
+    let h = 2166136261;
+    for (const c of id) h = Math.imul(h ^ c.codePointAt(0), 16777619) >>> 0;
+    box.dataset.tone = h % TONES;
+  }
   function avatar(m, name) {
     const box = el('span', null, 'wz-tile wm-avatar', { 'aria-hidden': 'true' });
-    const pic = [m.from && m.from.avatar, m.avatar].find(x => typeof x === 'string' && AVATAR_PIC.test(x));
-    if (pic && state.folder !== 'sent' && state.folder !== 'drafts') {
+    const outgoing = state.folder === 'sent' || state.folder === 'drafts';
+    const pic = pictureOf(m);
+    if (pic && !outgoing) {
       const img = el('img', null, 'wm-apic', { src: pic, alt: '', decoding: 'async' });
-      img.onerror = () => { img.remove(); box.textContent = initial(name); };
+      img.onerror = () => { brokenPics.add(pic); img.remove(); box.textContent = initial(name); setTone(box, m.from); };
       box.append(img);
-    } else box.textContent = initial(name.replace(/^To /, ''));
+    } else {
+      box.textContent = initial(name.replace(/^To /, ''));
+      setTone(box, outgoing ? (m.to || [])[0] : m.from);
+    }
     return box;
   }
   function readRow(row) {
@@ -731,7 +748,10 @@
     const head = el('header', null, 'wm-rhead');
     head.append(el('h2', msg.subject || '(no subject)', 'wm-rsubj'));
     const from = el('div', null, 'wm-rfrom');
-    from.append(el('span', initial(who(msg.from)), 'wz-tile', { 'aria-hidden': 'true' }));
+    const tile = el('span', initial(who(msg.from)), 'wz-tile', { 'aria-hidden': 'true' });
+    const pic = pictureOf(msg) || pictureOf(m);
+    if (!pic || brokenPics.has(pic)) setTone(tile, msg.from);  // a sender with a picture keeps the plain tile here
+    from.append(tile);
     const lines = el('div', null, 'wm-rpeople');
     const sender = el('b', who(msg.from) || '(unknown sender)');
     lines.append(sender);

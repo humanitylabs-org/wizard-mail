@@ -38,6 +38,9 @@ SWITCHES = [
     {'id': 'drafts-waiting', 'name': 'Drafts waiting for you',
      'description': 'A Drafts count in the side list and a "Drafts waiting for you" strip on top of the Inbox, so drafts your agent wrote show when Mail opens.',
      'default': False, 'issues': ['humanitylabs-org/wizard-mail#11']},
+    {'id': 'soft-rows', 'name': 'Lighter unread rows and sender colours',
+     'description': 'Unread mail gets a lighter row, like unread chats, and senders without a picture get a soft colour behind their initial.',
+     'reason': 'preference', 'default': False, 'issues': ['humanitylabs-org/wizard-mail#81']},
 ]
 SWITCH_LOCK = threading.Lock()
 # Switches that shipped on for everyone: a saved state for them is cleared from DATA/switches.json at start.

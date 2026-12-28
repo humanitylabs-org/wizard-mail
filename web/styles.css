@@ -1,4 +1,4 @@
-/* Wizard Mail: app-specific styles on the Wizard kit (wizard-tokens.css / wizard-ui.css). Only kit variables, no colours. */
+/* Wizard Mail: app-specific styles on the Wizard kit (wizard-tokens.css / wizard-ui.css). Only kit variables, no colours (sender tones at the end excepted). */
 [hidden] { display: none !important; }
 /* Standalone light preview: the pinned tokens are dark-only, so sheets need a light overlay of their own. */
 @media (prefers-color-scheme: light) { html:not([data-color-scheme]) { --wz-overlay: color-mix(in srgb, var(--wz-base) 94%, transparent); } }
@@ -428,3 +428,33 @@ html[data-wm-tabs] .wm-toast { bottom: 76px; }
 .wm-accts[hidden] { display: none; }
 .wm-older { min-height: 44px; display: flex; align-items: center; justify-content: center; gap: var(--wz-space-3, 12px); padding: 8px; color: var(--wz-text-muted);
   font-size: var(--wz-text-sm, .8125rem); }
+
+/* Issue 81 (switch soft-rows; app.js loadSwitches sets html[data-wm-soft]). Unread rows wear a whole-row fill with the
+ * contrast of an unread chat: on a dark skin its sheet colour made solid with a touch of its accent (Nebula: Chats'
+ * #231A45), on a light one a wash of its accent, so every skin and Look brings its own. The fill is the row's
+ * background-color; hover and selection are a wash over it, so neither ever hides it. */
+html[data-wm-soft] {
+  --wm-unread: color-mix(in srgb, var(--wz-text) 8%, transparent);
+  --wm-hover: color-mix(in srgb, var(--wz-text) 5%, transparent);
+  --wm-picked: var(--wz-accent-soft, color-mix(in srgb, var(--wz-accent) 16%, transparent));
+}
+@supports (color: rgb(from red r g b / 1)) and (color: light-dark(red, red)) {
+  html[data-wm-soft] { --wm-unread: light-dark(color-mix(in srgb, var(--wz-accent) 13%, transparent), rgb(from color-mix(in srgb, var(--wz-accent) 3%, var(--wz-overlay)) r g b / 1)); }
+}
+html[data-wm-soft] .wm-item, html[data-wm-soft] .wm-item:hover { background: none; }
+html[data-wm-soft] .wm-item.unread { background-color: var(--wm-unread); }
+/* Hover only where there is a pointer to move away: a touch screen keeps :hover on the last tapped row. */
+@media (hover: hover) { html[data-wm-soft] .wm-item:hover { background-image: linear-gradient(var(--wm-hover), var(--wm-hover)); } }
+html[data-wm-soft] .wm-item.on { background-image: linear-gradient(var(--wm-picked), var(--wm-picked)); }
+/* The hairline is for two plain rows, or two filled ones; the edge of a fill needs none. */
+html[data-wm-soft] .wm-item.unread + .wm-item:not(.unread)::before, html[data-wm-soft] .wm-item:not(.unread) + .wm-item.unread::before { border-top-color: transparent; }
+/* A sender's initial without a picture: lilac, dusty rose, slate blue, sage, orchid, warm amber, sea glass, each mixed
+ * into the skin's base so it is deep on a dark skin and pale on a light one. */
+html[data-wm-soft] .wz-tile[data-tone] { background: color-mix(in srgb, var(--tone) 42%, var(--wz-base)); }
+.wz-tile[data-tone="0"] { --tone: #a38ce3; }
+.wz-tile[data-tone="1"] { --tone: #b07c8e; }
+.wz-tile[data-tone="2"] { --tone: #7ea5e2; }
+.wz-tile[data-tone="3"] { --tone: #83ab88; }
+.wz-tile[data-tone="4"] { --tone: #a77dbd; }
+.wz-tile[data-tone="5"] { --tone: #b39662; }
+.wz-tile[data-tone="6"] { --tone: #7dbdb8; }

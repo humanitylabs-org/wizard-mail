@@ -3,6 +3,7 @@ nothing talks to Google, Microsoft or Composio."""
 import base64
 import http.client
 import json
+import re
 import subprocess
 import sys
 import tempfile
@@ -631,7 +632,8 @@ class HttpTests(Base):
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
-                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11'])])
+                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
+                          ('soft-rows', False, ['humanitylabs-org/wizard-mail#81'])])
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)
         self.assertEqual((status, doc['switches'][0]['on']), (200, True))
@@ -1080,6 +1082,23 @@ class InboxActionsTests(unittest.TestCase):
         out = subprocess.run([node, '-e', code], capture_output=True, text=True, timeout=30)
         self.assertEqual(out.returncode, 0, out.stderr)
         return json.loads(out.stdout)
+
+    def test_sender_colour_follows_the_address(self):
+        # wizard-mail#81: one address, one of styles.css's tones; nobody to name keeps the plain circle.
+        js, css = (ROOT / 'web/app.js').read_text(), (ROOT / 'web/styles.css').read_text()
+        code = js[js.index('  const TONES = '):js.index('  function avatar(m, name)')]
+        got = self.node(code + """
+const tone = p => { const b = { dataset: {} }; setTone(b, p); return b.dataset.tone ?? null; };
+const many = Array.from({ length: 700 }, (_, i) => tone({ email: `person${i}@example.com` }));
+console.log(JSON.stringify({ same: [tone({ name: 'Maya', email: 'maya@example.com' }), tone({ name: 'M. Chen', email: ' MAYA@Example.com' })],
+  none: [tone(null), tone(undefined), tone({ name: '', email: '' })], name: tone({ name: 'Maya' }),
+  counts: Array.from({ length: TONES }, (_, t) => many.filter(x => x === t).length) }));""")
+        self.assertEqual(got['same'][0], got['same'][1])
+        self.assertEqual(got['none'], [None, None, None])
+        self.assertIsNotNone(got['name'])
+        self.assertEqual(sum(got['counts']), 700)
+        self.assertGreater(min(got['counts']), 50)
+        self.assertEqual(len(re.findall(r'data-tone="\d"\] \{ --tone:', css)), len(got['counts']))
 
     def test_older_pages_append_without_duplicates_and_failures_keep_the_list(self):
         js = (ROOT / 'web/app.js').read_text()
