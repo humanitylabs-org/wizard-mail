@@ -618,7 +618,8 @@ class HttpTests(Base):
     def test_retired_switch_states_are_cleared(self):
         path = self.app.config.data_dir / 'switches.json'
         path.write_text(json.dumps({'agent-inbox-events': False, 'connect-gmail-in-mail': False, 'on-box-store': False,
-                                     'list-redesign': False, 'quiet-newsletters': True, 'imap-accounts': True, 'drafts-waiting': True}))
+                                     'list-redesign': False, 'quiet-newsletters': True, 'imap-accounts': True, 'soft-rows': False,
+                                     'drafts-waiting': True}))
         server.clear_retired_switches(self.app.config)
         self.assertEqual(json.loads(path.read_text()), {'drafts-waiting': True})
 
@@ -627,13 +628,17 @@ class HttpTests(Base):
         sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'imap-accounts', 'on': False}, headers=sw)[0], 404)
 
+    def test_soft_rows_is_on_with_no_switch(self):
+        # wizard-mail#81: the unread fill and sender colours ship on for everyone; the switch soft-rows is gone.
+        sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
+        self.assertEqual(self.req('POST', '/api/switches', {'id': 'soft-rows', 'on': False}, headers=sw)[0], 404)
+
     def test_switches_contract(self):
         sw = {'X-Wizard-Request': None, 'X-Wizard-Switch': '1'}
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
                          [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
-                          ('soft-rows', False, ['humanitylabs-org/wizard-mail#81']),
                           ('compact-reader', False, ['humanitylabs-org/wizard-mail#82'])])
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)

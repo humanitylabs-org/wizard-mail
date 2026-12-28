@@ -79,7 +79,7 @@
 
   // ---------- Back: reader -> list (phone); sheets and layers register their own ----------
   if (window.WizardApp && window.WizardApp.version === 1) {
-    window.WizardApp.ready({ name: 'wizard-mail', version: '0.22.0' });
+    window.WizardApp.ready({ name: 'wizard-mail', version: '0.22.1' });
     window.WizardApp.back.register({
       // The reader opens beside the list (or over it on a phone); Back, Escape and ✕ close it and leave the list as it was.
       canGoBack: () => state.view === 'reader' || state.finding,
@@ -388,8 +388,7 @@
       const r = await fetch('api/switches', { credentials: 'same-origin', cache: 'no-store', headers: { 'X-Wizard-Switch': '1' } });
       if (r.ok) switches = (await r.json()).switches || [];
     } catch (_) { /* keep the last known switches (off by default) */ }
-    document.documentElement.toggleAttribute('data-wm-soft', switchOn('soft-rows'));  // issue 81: styles.css does the rest
-    document.documentElement.toggleAttribute('data-wm-reader', switchOn('compact-reader'));  // issue 82: so does it here
+    document.documentElement.toggleAttribute('data-wm-reader', switchOn('compact-reader'));  // issue 82: styles.css does the rest
     const now = switchOn('drafts-waiting');
     if (now && !was) loadDrafts();
     else if (!now && was) showCounts();
@@ -639,7 +638,7 @@
   const AVATAR_PIC = /^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=]+$/i;
   const pictureOf = m => [m.from && m.from.avatar, m.avatar].find(x => typeof x === 'string' && AVATAR_PIC.test(x));
   const brokenPics = new Set();
-  // Issue 81 (switch soft-rows): the initial's colour, one of styles.css's seven tones. It comes from the address, so
+  // Issue 81: the initial's colour, one of styles.css's seven tones. It comes from the address, so
   // one sender has one colour in every row and in the reader. Nobody to name (no recipient) keeps the plain circle.
   const TONES = 7;
   function setTone(box, person) {

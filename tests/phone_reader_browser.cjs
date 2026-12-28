@@ -33,7 +33,7 @@ function stub(on) {
     const json = b => route.fulfill({status: 200, contentType: 'application/json', body: JSON.stringify(b)});
     const q = new URL('https://x.test/' + rel).searchParams;
     if (rel === 'api/accounts') return json({sources: [{id: 'google', name: 'Google', accounts: [{key: 'a1', label: 'Demo', email: ME.email, mail: true, status: 'active'}]}], needs_attention: []});
-    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: [{id: 'soft-rows', on: true}, {id: 'compact-reader', on: state.on}]});
+    if (rel.startsWith('api/switches')) return json({contract: 'wizard.app-switches/1', switches: [{id: 'compact-reader', on: state.on}]});
     if (rel.startsWith('api/messages')) return json({messages: rows()});
     if (rel.startsWith('api/message')) {
       const id = q.get('id'), s = SPECIAL[id] || {}, images = q.get('images') === '1';
