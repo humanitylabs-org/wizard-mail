@@ -491,7 +491,7 @@
   },
   "/mcp": {
    "post": {
-    "summary": "MCP for agents on this box: mail_accounts, mail_list, mail_read, mail_draft (no send). With the switch agent-links on, mail_list, mail_read and mail_draft answers carry a relative `link` per item and `folder_link`.",
+    "summary": "MCP for agents on this box: mail_accounts, mail_list, mail_read, mail_draft (no send), mail_delete_draft (an agent's own unsent draft, to Trash), mail_mark_all_read. With the switch agent-links on, mail_list, mail_read and mail_draft answers carry a relative `link` per item and `folder_link`.",
     "responses": {
      "200": {
       "description": "JSON-RPC"

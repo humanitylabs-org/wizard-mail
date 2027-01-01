@@ -36,6 +36,7 @@ MARK_MAX = 500   # Mark all as read changes at most this many messages per tap (
 IDS_PAGE = 500   # contract 1.3: mail_search ids_only lists up to 500 ids per page, without fetching each message
 BULK_MAX = 1000  # contract 1.3: mail_update_bulk changes up to 1000 ids in one call (Gmail batchModify)
 DRAFTS_REMEMBERED = 500  # agent-written draft ids kept in memory (oldest dropped first)
+WRITTEN_KEPT = 5000  # drafts written by agents kept in DATA/agent-drafts.json (oldest dropped first)
 CAPS_TTL = 300   # how long a source's tool list (from /v1/status) is trusted
 ID = re.compile(r'[A-Za-z0-9=_\-+/.]{1,512}')
 PART = re.compile(r'[A-Za-z0-9=_\-+/.]{1,1024}')  # contract 1.6: Gmail partId ("1.2") or a Graph attachment id
@@ -309,6 +310,69 @@ def reply_context(message, message_id, raw_html=''):
     digest = hashlib.sha256(f'{key}\n{message_id}'.encode()).hexdigest()[:32]
     return {'id': f'email-{digest}', 'title': f'Mail: {subject}'[:200], 'message': '\n'.join(lines)[:32000]}
 
+class WrittenDrafts:
+    """Which agent wrote which draft (wizard-os#2015), so it may discard that draft later, also after a restart.
+    DATA/agent-drafts.json holds ids and agent names only: {"<account key>": {"<draft id>": [agent, message id]}}.
+    Without a path it lives in memory."""
+
+    def __init__(self, path=None):
+        self.path, self.lock, self.rows = path, threading.Lock(), {}
+        try:
+            saved = json.loads(path.read_text()) if path else {}
+            self.rows = {(key, did): (str(row[0]), str(row[1])) for key, drafts in saved.items() for did, row in drafts.items()}
+        except (OSError, ValueError, AttributeError, TypeError, LookupError):
+            pass  # missing or unreadable: no agent may discard the drafts from before
+
+    def _save(self):
+        while len(self.rows) > WRITTEN_KEPT:
+            self.rows.pop(next(iter(self.rows)))
+        if not self.path:
+            return
+        doc = {}
+        for (key, did), row in self.rows.items():
+            doc.setdefault(key, {})[did] = row
+        try:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = self.path.with_name('.agent-drafts.json.tmp')
+            tmp.write_text(json.dumps(doc))
+            os.replace(tmp, self.path)
+        except OSError:
+            pass  # the draft itself is saved; only discarding it after a restart is lost
+
+    def add(self, key, draft_id, agent_name, message_id):
+        with self.lock:
+            self.rows[(key, str(draft_id))] = (agent_name, str(message_id))
+            self._save()
+
+    def find(self, key, given):
+        """(draft id, agent, message id) of a draft named by its draft id or its message id, or None."""
+        with self.lock:
+            if (key, given) in self.rows:
+                return (given, *self.rows[(key, given)])
+            return next(((did, *row) for (k, did), row in self.rows.items() if k == key and row[1] == given), None)
+
+    def edited(self, key, was, draft_id, message_id):
+        """An edit, by anyone, can give a draft a new message id (Gmail) or a new draft id too (IMAP). It keeps its
+        writer, and every id it had still finds it: an agent knows only the id it got."""
+        with self.lock:
+            row = self.rows.get((key, was))
+            if row:
+                for known in self._same(key, row[1]) + [(key, str(draft_id))]:
+                    self.rows[known] = (row[0], str(message_id))
+                self._save()
+
+    def _same(self, key, message_id):
+        return [k for k, row in self.rows.items() if k[0] == key and row[1] == message_id]
+
+    def drop(self, key, draft_id):
+        with self.lock:
+            row = self.rows.get((key, draft_id))
+            if row:
+                for known in self._same(key, row[1]):
+                    del self.rows[known]
+                self._save()
+
+
 class Mailbox:
     def __init__(self, sources, clock=time.time, grants_file=None, connected_on=None):
         self.grants = Grants(grants_file)
@@ -328,6 +392,7 @@ class Mailbox:
         # Drafts an agent wrote through Mail's MCP since Mail started: (account key, draft or message id) -> agent name.
         # Mail keeps no data, so after a restart these drafts still show as waiting, just without "by your agent".
         self.agent_drafts = {}
+        self.written = WrittenDrafts()  # Mail's App keeps it in DATA
         self.draft_now, self.draft_moves = {}, {}  # (account, draft id) -> its message id; (account, old id) -> the next one
         # The on-box store (wizard-mail#35, on for everyone): store.View, or None. It answers the owner's lists and
         # reader once an account is fully imported; everything else, and any time it does not answer, goes direct.
@@ -969,6 +1034,10 @@ class Mailbox:
         if caller != OWNER and isinstance(caller, str) and caller.startswith('agent:'):
             self._remember_agent_draft(key, draft, caller.split(':', 1)[1])
         mid = draft.get('message_id') or draft.get('id')
+        if draft.get('id') and args.get('draft_id'):
+            self.written.edited(key, args['draft_id'], draft['id'], mid)
+        elif draft.get('id') and caller != OWNER:
+            self.written.add(key, draft['id'], caller or agent(None), mid)
         if mid and args.get('draft_id') and draft.get('id') != args['draft_id']:
             with self.lock:
                 self.draft_moves[(key, args['draft_id'])] = mid  # IMAP: an edited draft gets a new id altogether
@@ -990,8 +1059,8 @@ class Mailbox:
                 while len(memory) > DRAFTS_REMEMBERED:
                     memory.pop(next(iter(memory)))
 
-    def find_draft(self, key, message_id, draft_id=None):
-        """The draft a link names (wizard-mail#93), for the owner, as read() answers it. An edited draft is found where Mail
+    def find_draft(self, key, message_id, draft_id=None, caller=OWNER):
+        """The draft a link names (wizard-mail#93), as read() answers it. An edited draft is found where Mail
         saw it go, else (edited in Gmail itself) by its draft id among the newest drafts."""
         for given in (message_id, draft_id or message_id):
             if not isinstance(given, str) or not ID.fullmatch(given):
@@ -1010,7 +1079,7 @@ class Mailbox:
             tries = list(dict.fromkeys(x for x in (self.draft_now.get((key, draft_id)), now) if x))
         for mid in tries:
             try:
-                value = self.read(key, mid)
+                value = self.read(key, mid, caller=caller)
             except MailError as error:
                 if error.code != 'not_found':
                     raise
@@ -1018,17 +1087,33 @@ class Mailbox:
             if is_draft(value['message']):
                 return value
         if draft_id:
-            newest = [m['id'] for m in self.list(key, 'drafts', limit=25, caller=OWNER)['messages'] if m['id'] not in tries]
+            newest = [m['id'] for m in self.list(key, 'drafts', limit=25, caller=caller)['messages'] if m['id'] not in tries]
 
             def matches(mid):
                 try:
-                    return self.text(key, mid, OWNER)['message'].get('draft_id') == draft_id
+                    return self.text(key, mid, caller)['message'].get('draft_id') == draft_id
                 except MailError:
                     return False  # gone meanwhile, or unreadable: not the one
             for mid, hit in zip(newest, self.pool.map(matches, newest)):
                 if hit:
-                    return self.read(key, mid)
+                    return self.read(key, mid, caller=caller)
         raise MailError(404, 'draft_gone', 'That draft is not in Drafts any more. It was sent, changed elsewhere or deleted.')
+
+    def delete_draft(self, key, draft_id, caller):
+        """An agent discards an unsent draft it wrote here (wizard-os#2015): moved to Trash, never deleted for good.
+        Not the owner's drafts, not another agent's, and never mail that was sent."""
+        self._resolve(key)
+        if not isinstance(draft_id, str) or not ID.fullmatch(draft_id):
+            raise MailError(400, 'invalid_arguments', 'Pass the draft_id from mail_draft or mail_read.')
+        found = self.written.find(key, draft_id)
+        if not found or found[1] != caller:
+            raise MailError(403, 'not_your_draft', 'That is not a draft you wrote with mail_draft, or you already discarded it. '
+                            'The owner can delete any draft in Mail (Drafts).')
+        did, _, mid = found
+        message = self.find_draft(key, mid, did, caller)['message']
+        self.update(key, message['id'], {'trashed': True}, caller)
+        self.written.drop(key, did)
+        return {'discarded': True, 'draft_id': did, 'subject': message.get('subject') or '', 'to': message.get('to') or []}
 
     def _remember_agent_draft(self, key, draft, name):
         ids = [str(draft.get(k)) for k in ('id', 'message_id') if isinstance(draft.get(k), (str, int)) and str(draft.get(k))]

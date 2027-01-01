@@ -254,6 +254,13 @@ TOOLS = [
          'draft_id': {'type': 'string', 'description': 'Change this draft in place (draft_id from mail_read or an earlier mail_draft).'},
          'remove_attachments': {'type': 'array', 'items': {'type': 'string'}, 'description': 'Names of the draft\'s (or forwarded) files to leave out.'},
          'attachments_from': {'type': 'string', 'description': 'Message id (same account) whose attachments are copied in, for forwarding.'}}}},
+    {'name': 'mail_delete_draft', 'annotations': {'readOnlyHint': False, 'destructiveHint': True},
+     'description': 'Discard an unsent draft you wrote with mail_draft: one that is replaced, a duplicate or no longer needed. It moves to '
+                    'Trash, where the owner can still find it. Only your own drafts: not the owner\'s, another agent\'s or sent mail. '
+                    'To change a draft, use mail_draft with draft_id instead.',
+     'inputSchema': {'type': 'object', 'required': ['account', 'draft_id'], 'properties': {
+         'account': {'type': 'string', 'description': 'The account key the draft is in.'},
+         'draft_id': {'type': 'string', 'description': 'draft.id from mail_draft, or draft_id from mail_read.'}}}},
     {'name': 'mail_mark_all_read', 'annotations': {'readOnlyHint': False, 'destructiveHint': False, 'idempotentHint': True},
      'description': 'Mark every unread message read in one folder (default inbox) of one account or all accounts, at Gmail/Outlook. '
                     f'At most {sources_mod.MARK_MAX} per call (more: true = call again). Only when the owner asks; it changes his mailbox.',
@@ -299,6 +306,9 @@ def rpc(app, message, caller=None):
         elif name == 'mail_draft':
             value = box.draft(args.get('account'), args, caller)
             value['next'] = 'Saved in Drafts, not sent. Tell the owner it is waiting in Mail.'
+        elif name == 'mail_delete_draft':
+            value = box.delete_draft(args.get('account'), args.get('draft_id'), caller)
+            value['next'] = 'Moved to Trash, not sent.'
         elif name == 'mail_mark_all_read':
             value = box.mark_all_read(args.get('account') or 'all', args.get('folder') or 'inbox', args.get('query') or '', caller)
             value.pop('changed', None)  # ids are noise for the agent; the count is the answer
@@ -329,6 +339,7 @@ class App:
             self.mailbox.sources[imap_mod.SOURCE_ID] = imap_mod.ImapSource(self.imap_accounts)
         self.watcher = agent_inbox.Watcher(self.mailbox, config.data_dir,
                                            service=config.agent_service, token=config.agent_token)
+        self.mailbox.written = sources_mod.WrittenDrafts(config.data_dir / 'agent-drafts.json')
         # Gmail and Outlook copied into the on-box store, read from there once copied (wizard-mail#35; on for everyone,
         # the switch on-box-store is gone).
         self.store = store_mod.Store(config.store_url, config.store_secret)

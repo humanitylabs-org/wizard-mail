@@ -398,6 +398,21 @@ class ImapRouteTests(Base):
         self.assertEqual(len(self.world['folders']['Drafts']), 1)
         with self.assertRaises(sources.MailError):
             self.app.mailbox.send('imap:me@example.org', 'drafts.7.1', 'agent:main')
+        # It may discard the draft it wrote (wizard-os#2015), also when the owner's edit gave it a new id; only that one.
+        mine = self.req('POST', '/api/draft', {'account': 'imap:me@example.org', 'to': ['zoe@example.com'], 'subject': 'Mine', 'body': 'x'})[1]['draft']
+        made = out['result']['structuredContent']['draft']
+        now = self.req('POST', '/api/draft', {'account': 'imap:me@example.org', 'draft_id': made['id'], 'body': 'ok!'})[1]['draft']
+        now = self.req('POST', '/api/draft', {'account': 'imap:me@example.org', 'draft_id': now['id'], 'body': 'ok!!'})[1]['draft']
+        self.assertNotEqual(now['id'], made['id'])
+        box = server.App(self.app.config).mailbox   # after a restart
+        box.sources['imap'] = self.app.mailbox.sources['imap']
+        with self.assertRaises(sources.MailError):
+            box.delete_draft('imap:me@example.org', mine['id'], 'agent:main')
+        box.delete_draft('imap:me@example.org', made['id'], 'agent:main')   # the id the agent got
+        self.assertEqual(box.written.rows, {})
+        left = box.list('imap:me@example.org', 'drafts')['messages']
+        self.assertEqual([m['subject'] for m in left], ['Mine'])
+        self.assertEqual(len(self.world['folders']['Trash']), 1)
         names = [t['name'] for t in server.TOOLS]
         self.assertFalse([n for n in names if 'imap' in n or 'send' in n])
 
