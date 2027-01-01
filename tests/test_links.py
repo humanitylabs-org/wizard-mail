@@ -102,8 +102,10 @@ class LinkTests(test_mail.HttpBase):
         everything = self.tool('mail_list', folder='all', account=ME)
         self.assertNotIn('folder_link', everything)
         self.assertEqual(self.place(everything['messages'][0]['link'])[0], '#draft')
-        labelled = {'account': ME, 'id': 'x', 'labels': ['SENT']}
-        self.assertEqual(self.place(test_mail.server.message_link(labelled, 'all')), ['#msg', ME, 'x', 'sent'])
+        for account, mid, labels, folder in ((ME, 'x', ['SENT'], 'sent'), (ME, 'x', ['STARRED'], 'archive'), (ME, 'x', ['INBOX', 'SENT'], 'inbox'),
+                                             ('imap:me@example.com', 'trash.1.2', [], 'trash'), ('microsoft:me@outlook.com', 'x', ['Blue'], 'inbox')):
+            link = test_mail.server.message_link({'account': account, 'id': mid, 'labels': labels}, 'all')
+            self.assertEqual(self.place(link), ['#msg', account, mid, folder])
         described = {t['name']: t['description'] for t in self.mcp('tools/list')['tools']}
         self.assertTrue(all('Markdown link' in described[n] for n in ('mail_list', 'mail_read', 'mail_draft')))
         self.turn(False)  # the cached list never kept a link

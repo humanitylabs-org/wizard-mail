@@ -181,8 +181,13 @@ def message_link(m, folder=None):
     if folder == 'drafts' or m.get('draft_id') or 'DRAFT' in labels:
         draft_id = m.get('draft_id')
         return open_link('draft', m['account'], m['id'], draft_id if draft_id != m['id'] else None)
-    if folder in (None, 'all'):  # Gmail's labels say where it is; otherwise Mail shows it as an Inbox message
-        folder = next((f for f in ('inbox', 'trash', 'sent') if f.upper() in labels), 'inbox')
+    if folder in (None, 'all'):
+        # Gmail's labels and an IMAP id say where a message is. Outlook doesn't: Mail shows it as an Inbox message.
+        source, folder = m['account'].split(':')[0], 'inbox'
+        if source == sources_mod.IMAP:
+            folder = next((f for f in ('sent', 'archive', 'trash') if m['id'].startswith(f + '.')), 'inbox')
+        elif source != 'microsoft' and 'labels' in m:
+            folder = next((f for f in ('inbox', 'trash', 'sent') if f.upper() in labels), 'archive')
     return open_link('msg', m['account'], m['id'], folder)
 
 

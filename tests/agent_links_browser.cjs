@@ -35,11 +35,13 @@ async function run(browser, phone, w, h) {
   const thread = {id: 'links', title: 'Reply to Anna', source: 'wizard-mobile', status: 'completed', message_count: 2, started_at: now - 600, last_active: now - 20,
     wizard_last_user_at: now - 60, wizard_last_assistant_at: now - 20, wizard_activity_at: now - 20, latest_message: {role: 'assistant', content: 'I saved your reply', timestamp: now - 20}};
   const rows = [{id: 1, session_id: 'links', role: 'user', content: 'Tell Anna Friday works', timestamp: now - 60}, {id: 2, session_id: 'links', role: 'assistant', content: said, timestamp: now - 20}];
+  let hold = null;  // the API calls that answer 4 s late
   const ctx = await browser.newContext({viewport: {width: w, height: h}, ...(phone ? {isMobile: true, hasTouch: true} : {}), deviceScaleFactor: process.env.SHOTS ? 2 : 1});
   await ctx.addInitScript(app => { if (window !== top) return; for (const k of ['wos.coached', 'wos.voiceTipSeen', 'wos.rvCoached']) localStorage.setItem(k, 'true'); localStorage.setItem('wos.tour.done', '1'); localStorage.setItem('wux.apps.v1', JSON.stringify([app])); }, APP);
   await ctx.route('https://x.test/**', async route => {
     const req = route.request(), url = new URL(req.url()), pn = decodeURIComponent(url.pathname);
     const json = (b, s = 200) => route.fulfill({status: s, contentType: 'application/json', body: JSON.stringify(b)});
+    if (pn.startsWith('/wizard-mail/api/') && hold && hold(pn, url)) await new Promise(r => setTimeout(r, 4000));
     if (pn.startsWith('/wizard-mail/')) return route.fulfill(await proxy(mail, req, url.pathname.slice(13) + url.search));
     if (pn.startsWith('/wizard-os-home/')) {
       const file = path.join(SHELL, pn.slice(16) || 'index.html');
@@ -89,8 +91,19 @@ async function run(browser, phone, w, h) {
     await shot('folder');
     await chat(); await tap(mail.subject); s = await look();
     ok(!s.open && s.view === 'reader' && s.reading === 'Hello', `${tag}: the message link opens the message`, s);
+    // A draft that answers late never opens over the link he tapped after it.
+    hold = name => name.endsWith('/api/draft');
+    await chat(); await press(link('Open the draft')); await p.waitForTimeout(700);
+    await chat(); await tap(mail.subject); await p.waitForTimeout(3000); s = await look();
+    ok(!s.open && s.view === 'reader', `${tag}: a slow draft does not open over a later link`, s);
+    hold = null;
     await chat(); await tap('Open the draft');
-    await frame().locator('.wm-composer button', {hasText: /^Send$/}).click(); await p.waitForTimeout(2500); s = await look();
+    // A link tapped while the draft is being sent waits: nothing is opened that the finished send would close.
+    hold = name => name.endsWith('/api/send');
+    await frame().locator('.wm-composer button', {hasText: /^Send$/}).click(); await p.waitForTimeout(300);
+    await chat(); await press(link('Drafts')); await p.waitForTimeout(700); s = await look();
+    ok(s.open && /Save or close this mail/.test(s.note), `${tag}: a link waits for a mail on its way`, s);
+    hold = null; await p.waitForTimeout(6000); s = await look();
     ok(!s.open, `${tag}: Send sends it`, s);
     await chat(); await press(link('Open the draft')); await p.waitForTimeout(1800); s = await look();
     ok(!s.open && s.folder === 'drafts' && /not in Drafts any more/.test(s.toast), `${tag}: a draft that was sent says so and shows Drafts`, s);

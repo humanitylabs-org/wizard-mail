@@ -1341,6 +1341,7 @@
       if (!t.out.length && !replyTo) { msgLine.textContent = 'Add someone to send it to.'; toIn.focus(); return; }
       const account = fromSel ? fromSel.value : fromKey;
       send.disabled = save.disabled = attachBtn.disabled = true;
+      unsent = msgLine;  // on its way: a tapped link waits for it too
       const fresh = files.filter(f => !f.kept);
       msgLine.textContent = (andSend ? 'Sending…' : 'Saving…') + (fresh.length ? ` (${fresh.length === 1 ? '1 file' : fresh.length + ' files'})` : '');
       try {
@@ -1698,6 +1699,7 @@
   }
   // Links that open one place in Mail, each part encoded: #msg=<account>:<id> (Wizard's inbox), and from the agent's
   // tools (issue 93) #msg=<account>:<id>:<folder>, #folder=<folder>[:<account>] and #draft=<account>:<message id>[:<draft id>].
+  let linkNo = 0;
   function openFromLink() {
     const hit = /^#(msg|folder|draft)=(.+)$/.exec(location.hash || '');
     if (!hit) return;
@@ -1705,6 +1707,7 @@
     let parts;
     try { parts = hit[2].split(':').map(decodeURIComponent); } catch (_) { return; }
     const [first, second, third] = parts;
+    const mine = ++linkNo;  // only the last tapped link opens something
     const known = id => FOLDERS.some(f => f[0] === id);
     if (hit[1] !== 'msg' || third) {
       // These also change the folder or open the Send screen: never over a mail he is still writing.
@@ -1713,7 +1716,7 @@
     }
     if (hit[1] === 'folder') { if (known(first)) showFolder(first, second); return; }
     if (!second) return;
-    if (hit[1] === 'draft') { openDraftLink(first, second, third); return; }
+    if (hit[1] === 'draft') { openDraftLink(first, second, third, () => mine === linkNo); return; }
     if (known(third)) showFolder(third, first);
     openMessage(state.messages.find(x => x.id === second && x.account === first) || { id: second, account: first, unread: true });
   }
@@ -1724,12 +1727,13 @@
     state.q = $('.wm-search input').value = bsearch.q.value = '';
     pickFolder(folder, false);
   }
-  async function openDraftLink(account, id, draftId) {
+  async function openDraftLink(account, id, draftId, current) {
     showFolder('drafts', account);
     say('Opening your draft…');
     let v;
     try { v = await api('api/draft?' + new URLSearchParams({ account, id, ...(draftId ? { draft: draftId } : {}) })); }
-    catch (e) { say(e.message); return; }
+    catch (e) { if (current()) say(e.message); return; }
+    if (!current()) return;
     toast.classList.remove('on');
     if (unsent || state.folder !== 'drafts' || state.view !== 'list') return;  // he went on to something else meanwhile
     compose({ mode: 'draft', from: account, msg: v.message, still: true });
