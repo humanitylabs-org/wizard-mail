@@ -68,7 +68,8 @@ class FakeSource:
                     return self.reply(404, {'error': {'code': 'not_found', 'message': 'Not found.'}})
                 if tool == 'mail_send' and self.headers.get('X-Wizard-Grant') != source.grant:
                     return self.reply(403, {'error': {'code': 'agent_send_refused', 'message': 'Agents can\'t send mail.'}})
-                self.reply(200, source.tool(tool, body))
+                value = source.tool(tool, body)
+                self.reply(*(value if isinstance(value, tuple) else (200, value)))  # (status, error) = a refusal
 
         self.grants_seen = []
         self.srv = ThreadingHTTPServer(('127.0.0.1', 0), H)
@@ -462,7 +463,8 @@ class BulkMarkTests(Base):
                 self.box.start_mark_all_read(*bad)
 
 
-class HttpTests(Base):
+class HttpBase(Base):
+    """Mail's server over the two fake sources."""
     HOST = 'box.tail.ts.net:8444'
 
     def setUp(self):
@@ -504,6 +506,8 @@ class HttpTests(Base):
             except UnicodeDecodeError:
                 return r.status, data, r
 
+
+class HttpTests(HttpBase):
     def test_page_health_and_owner_api(self):
         status, page, r = self.req('GET', '/', owner=False)
         self.assertEqual(status, 200)
@@ -644,7 +648,8 @@ class HttpTests(Base):
         status, doc, _ = self.req('GET', '/api/switches', headers=sw)
         self.assertEqual((status, doc['contract']), (200, 'wizard.app-switches/1'))
         self.assertEqual([(s['id'], s['on'], s['issues']) for s in doc['switches']],
-                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11'])])
+                         [('drafts-waiting', False, ['humanitylabs-org/wizard-mail#11']),
+                          ('agent-links', False, ['humanitylabs-org/wizard-mail#93'])])
         self.assertEqual(self.req('POST', '/api/switches', {'id': 'on-box-store', 'on': False}, headers=sw)[0], 404)
         status, doc, _ = self.req('POST', '/api/switches', {'id': 'drafts-waiting', 'on': True}, headers=sw)
         self.assertEqual((status, doc['switches'][0]['on']), (200, True))

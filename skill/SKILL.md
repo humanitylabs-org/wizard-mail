@@ -13,7 +13,8 @@ Mail is the owner's inbox for every Google and Microsoft account connected on th
    - Files: add `"attachments": [{"name": "plan.pdf", "mime": "application/pdf", "base64": "<file as base64>"}]` (at most 10 files, 18 MB together; Outlook accounts 3 MB per file).
    - Change an existing draft in place: `{"account": "<key>", "draft_id": "<draft_id from mail_read>", ...only the fields that change}`. Its attachments stay unless you name them in `"remove_attachments": ["old.pdf"]`. Never edit a draft the owner did not ask you to change.
    - Forward with the original's files: `"attachments_from": "<message id>"` (same account).
-5. `mail_mark_all_read` `{"account": "<key>" or omit for all, "folder": "inbox"}` marks every unread message there read at Gmail/Outlook (500 per call; `more: true` = call again). Only when the owner asks: it changes his mailbox. He can undo from Mail's own button, not from here.
+5. Links (when an answer has them): `link` on a message or draft opens exactly that one in Mail (a draft opens ready to send), `folder_link` opens the folder. Whenever you save a draft or mention an email to the owner, give its link as Markdown with a short name, e.g. `[Open the draft to Anna](<link>)`, copied exactly as returned. Never make one up. No link in the answer: say where it is, as below.
+6. `mail_mark_all_read` `{"account": "<key>" or omit for all, "folder": "inbox"}` marks every unread message there read at Gmail/Outlook (500 per call; `more: true` = call again). Only when the owner asks: it changes his mailbox. He can undo from Mail's own button, not from here.
 
 Rules:
 - You cannot send mail: not through Mail, and not through the Google or Microsoft apps' `mail_send` (refused for every agent). Tell the owner the draft is waiting in Mail (Drafts) and that he sends it there.

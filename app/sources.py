@@ -328,6 +328,7 @@ class Mailbox:
         # Drafts an agent wrote through Mail's MCP since Mail started: (account key, draft or message id) -> agent name.
         # Mail keeps no data, so after a restart these drafts still show as waiting, just without "by your agent".
         self.agent_drafts = {}
+        self.draft_now, self.draft_moves = {}, {}  # (account, draft id) -> its message id; (account, old id) -> the next one
         # The on-box store (wizard-mail#35, on for everyone): store.View, or None. It answers the owner's lists and
         # reader once an account is fully imported; everything else, and any time it does not answer, goes direct.
         self.store_view = None
@@ -619,6 +620,7 @@ class Mailbox:
             message = value.get('message') if isinstance(value.get('message'), dict) else {}
         else:
             message = stored
+        self._draft_seen(key, message.get('draft_id'), message.get('id'))
         raw = message.pop('body_html', '') or ''
         safe, blocked = sanitize.clean(raw, images=bool(images))
         full = {**message, 'source': source.id, 'account': key, 'account_email': email}
@@ -671,6 +673,7 @@ class Mailbox:
         value = source.tool('mail_get', {'account': email, 'id': message_id}, caller)
         message = value.get('message') if isinstance(value.get('message'), dict) else {}
         message.pop('body_html', None)
+        self._draft_seen(key, message.get('draft_id'), message.get('id'))
         return {'message': {**message, 'account': key}, 'untrusted': value.get('untrusted')}
 
     # ---------- changing ----------
@@ -965,8 +968,67 @@ class Mailbox:
                             'Nothing was lost.', source=source.id)
         if caller != OWNER and isinstance(caller, str) and caller.startswith('agent:'):
             self._remember_agent_draft(key, draft, caller.split(':', 1)[1])
+        mid = draft.get('message_id') or draft.get('id')
+        if mid and args.get('draft_id') and draft.get('id') != args['draft_id']:
+            with self.lock:
+                self.draft_moves[(key, args['draft_id'])] = mid  # IMAP: an edited draft gets a new id altogether
+        self._draft_seen(key, draft.get('id'), mid)
         self._changed()
         return value
+
+    def _draft_seen(self, key, draft_id, message_id):
+        """Remember which message a draft is now. Gmail gives an edited draft a new message id, so links made before the
+        edit (wizard-mail#93) name the old one. Kept in memory since Mail started."""
+        if not draft_id or not message_id:
+            return
+        with self.lock:
+            was = self.draft_now.pop((key, draft_id), None)
+            self.draft_now[(key, draft_id)] = message_id
+            if was and was != message_id:
+                self.draft_moves[(key, was)] = message_id
+            for memory in (self.draft_moves, self.draft_now):
+                while len(memory) > DRAFTS_REMEMBERED:
+                    memory.pop(next(iter(memory)))
+
+    def find_draft(self, key, message_id, draft_id=None):
+        """The draft a link names (wizard-mail#93), for the owner, as read() answers it. An edited draft is found where Mail
+        saw it go, else (edited in Gmail itself) by its draft id among the newest drafts."""
+        for given in (message_id, draft_id or message_id):
+            if not isinstance(given, str) or not ID.fullmatch(given):
+                raise MailError(400, 'invalid_id', 'Unknown draft.')
+
+        def is_draft(message):
+            labels = message.get('labels') or []
+            return bool(message.get('draft_id') or 'DRAFT' in labels) and 'TRASH' not in labels
+
+        with self.lock:
+            now = message_id
+            for _ in range(DRAFTS_REMEMBERED):
+                if (key, now) not in self.draft_moves:
+                    break
+                now = self.draft_moves[(key, now)]
+            tries = list(dict.fromkeys(x for x in (self.draft_now.get((key, draft_id)), now) if x))
+        for mid in tries:
+            try:
+                value = self.read(key, mid)
+            except MailError as error:
+                if error.code != 'not_found':
+                    raise
+                continue
+            if is_draft(value['message']):
+                return value
+        if draft_id:
+            newest = [m['id'] for m in self.list(key, 'drafts', limit=25, caller=OWNER)['messages'] if m['id'] not in tries]
+
+            def matches(mid):
+                try:
+                    return self.text(key, mid, OWNER)['message'].get('draft_id') == draft_id
+                except MailError:
+                    return False  # gone meanwhile, or unreadable: not the one
+            for mid, hit in zip(newest, self.pool.map(matches, newest)):
+                if hit:
+                    return self.read(key, mid)
+        raise MailError(404, 'draft_gone', 'That draft is not in Drafts any more. It was sent, changed elsewhere or deleted.')
 
     def _remember_agent_draft(self, key, draft, name):
         ids = [str(draft.get(k)) for k in ('id', 'message_id') if isinstance(draft.get(k), (str, int)) and str(draft.get(k))]
