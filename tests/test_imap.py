@@ -238,6 +238,12 @@ class ImapSourceTests(Base):
         self.assertNotIn('Other app draft', listed)   # flagged \\Deleted: hidden, as in other mail apps
         self.assertEqual(listed, ['Hi', 'Hi'])   # one per round; the edited-away copy is gone or hidden
 
+    def test_a_mailbox_without_trash_gets_one(self):
+        del self.world['special']['Trash'], self.world['folders']['Trash']
+        d = self.tool('mail_draft', to=['zoe@example.com'], subject='Hi', body='1')
+        self.tool('mail_update', id=d['draft']['id'], trashed=True)
+        self.assertEqual((len(self.world['folders']['Drafts']), len(self.world['folders']['Trash'])), (0, 1))
+
     def test_capabilities_are_read_again_after_login(self):
         class Conn:
             capabilities = ('IMAP4REV1', 'AUTH=PLAIN')
