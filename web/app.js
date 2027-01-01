@@ -1215,6 +1215,7 @@
     return [...(msg.to || []), ...(msg.cc || [])].map(p => p.email).filter(e => e && e.toLowerCase() !== me && e !== (msg.from || {}).email);
   }
   const MAX_FILES = 10, MAX_BYTES = 18 * 1048576;  // what the Google/Microsoft apps take on one draft
+  let unsent = null;  // the open composer's message line once he changed something there: a tapped link must not replace it
   function compose(opts = {}) {
     const accounts = mailAccounts();
     if (!accounts.length) return connect();
@@ -1329,9 +1330,9 @@
     showSend();
     form.append(imapNote, msgLine, acts);
     let hold = null;
-    const dirty = () => { if (!hold && window.WizardApp && window.WizardApp.update) { try { hold = window.WizardApp.update.hold('unsent mail'); } catch (_) {} } };
+    const dirty = () => { unsent = msgLine; if (!hold && window.WizardApp && window.WizardApp.update) { try { hold = window.WizardApp.update.hold('unsent mail'); } catch (_) {} } };
     form.addEventListener('input', dirty);
-    const release = () => { if (hold) { try { hold.release(); } catch (_) {} hold = null; } };
+    const release = () => { unsent = null; if (hold) { try { hold.release(); } catch (_) {} hold = null; } };
     form.onsubmit = e => { e.preventDefault(); submit(!imapOnly()); };
     async function submit(andSend) {
       const t = parseAddresses(toIn.value), c = parseAddresses(ccIn.value), b = parseAddresses(bccIn.value);
@@ -1370,6 +1371,7 @@
     openSheet(title, form);
     sheet.classList.add('wm-composer');
     sheet.addEventListener('close', release, { once: true });
+    if (opts.still) return;  // opened from a link to look at and send: no keyboard over Send
     (to.length ? bodyIn : toIn).focus();
     if (to.length) { bodyIn.setSelectionRange(0, 0); }
   }
@@ -1694,13 +1696,43 @@
     if (window.WizardApp && WizardApp.badge) WizardApp.badge.set(unreadKeys.size, { more: unreadMore });
     showCounts();
   }
+  // Links that open one place in Mail, each part encoded: #msg=<account>:<id> (Wizard's inbox), and from the agent's
+  // tools (issue 93) #msg=<account>:<id>:<folder>, #folder=<folder>[:<account>] and #draft=<account>:<message id>[:<draft id>].
   function openFromLink() {
-    const hit = /^#msg=([^:]+):(.+)$/.exec(location.hash || '');
+    const hit = /^#(msg|folder|draft)=(.+)$/.exec(location.hash || '');
     if (!hit) return;
     try { history.replaceState(history.state, '', location.pathname + location.search); } catch (_) {}
-    const account = decodeURIComponent(hit[1]), id = decodeURIComponent(hit[2]);
-    const known = state.messages.find(x => x.id === id && x.account === account);
-    openMessage(known || { id, account, unread: true });
+    let parts;
+    try { parts = hit[2].split(':').map(decodeURIComponent); } catch (_) { return; }
+    const [first, second, third] = parts;
+    const known = id => FOLDERS.some(f => f[0] === id);
+    if (hit[1] !== 'msg' || third) {
+      // These also change the folder or open the Send screen: never over a mail he is still writing.
+      if (unsent) { unsent.textContent = 'Save or close this mail first, then tap the link again.'; return; }
+      closeSheet();
+    }
+    if (hit[1] === 'folder') { if (known(first)) showFolder(first, second); return; }
+    if (!second) return;
+    if (hit[1] === 'draft') { openDraftLink(first, second, third); return; }
+    if (known(third)) showFolder(third, first);
+    openMessage(state.messages.find(x => x.id === second && x.account === first) || { id: second, account: first, unread: true });
+  }
+  // A folder from a link, without a search, and never hidden by another account he was looking at.
+  function showFolder(folder, account) {
+    if (state.scope !== account) state.scope = 'all';
+    if (state.view === 'reader') closeReader();
+    state.q = $('.wm-search input').value = bsearch.q.value = '';
+    pickFolder(folder, false);
+  }
+  async function openDraftLink(account, id, draftId) {
+    showFolder('drafts', account);
+    say('Opening your draft…');
+    let v;
+    try { v = await api('api/draft?' + new URLSearchParams({ account, id, ...(draftId ? { draft: draftId } : {}) })); }
+    catch (e) { say(e.message); return; }
+    toast.classList.remove('on');
+    if (unsent || state.folder !== 'drafts' || state.view !== 'list') return;  // he went on to something else meanwhile
+    compose({ mode: 'draft', from: account, msg: v.message, still: true });
   }
   addEventListener('hashchange', () => { if (mailAccounts().length) openFromLink(); });
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { refreshBadge(); loadSwitches(); } });

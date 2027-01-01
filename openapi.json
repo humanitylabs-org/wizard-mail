@@ -317,6 +317,58 @@
    }
   },
   "/api/draft": {
+   "get": {
+    "summary": "The draft a link names, answered like /api/message, also after it was edited (its message id changed). 404 draft_gone when it was sent or deleted. Owner only.",
+    "parameters": [
+     {
+      "name": "X-Wizard-Request",
+      "in": "header",
+      "required": true,
+      "schema": {
+       "type": "string",
+       "enum": [
+        "mail"
+       ]
+      },
+      "description": "Owner page marker; refuses cross-site use."
+     },
+     {
+      "name": "account",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Account key"
+     },
+     {
+      "name": "id",
+      "in": "query",
+      "required": true,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Message id of the draft when the link was made"
+     },
+     {
+      "name": "draft",
+      "in": "query",
+      "required": false,
+      "schema": {
+       "type": "string"
+      },
+      "description": "Draft id, when the link has one"
+     }
+    ],
+    "responses": {
+     "200": {
+      "description": "{message, html, images_blocked, images_shown}"
+     },
+     "4XX": {
+      "description": "{error:{code,message}}"
+     }
+    }
+   },
    "post": {
     "summary": "Save a draft in the mailbox (never sends).",
     "parameters": [
@@ -439,7 +491,7 @@
   },
   "/mcp": {
    "post": {
-    "summary": "MCP for agents on this box: mail_accounts, mail_list, mail_read, mail_draft (no send).",
+    "summary": "MCP for agents on this box: mail_accounts, mail_list, mail_read, mail_draft (no send). With the switch agent-links on, mail_list, mail_read and mail_draft answers carry a relative `link` per item and `folder_link`.",
     "responses": {
      "200": {
       "description": "JSON-RPC"

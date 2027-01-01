@@ -38,6 +38,9 @@ SWITCHES = [
     {'id': 'drafts-waiting', 'name': 'Drafts waiting for you',
      'description': 'A Drafts count in the side list and a "Drafts waiting for you" strip on top of the Inbox, so drafts your agent wrote show when Mail opens.',
      'default': False, 'issues': ['humanitylabs-org/wizard-mail#11']},
+    {'id': 'agent-links', 'name': 'One-tap mail links from your agent',
+     'description': 'Your agent gets a link with every draft, email and folder in Mail, so a tap in a chat opens that exact draft, ready to send.',
+     'default': False, 'reason': 'experimental', 'issues': ['humanitylabs-org/wizard-mail#93']},
 ]
 SWITCH_LOCK = threading.Lock()
 # Switches that shipped on for everyone: a saved state for them is cleared from DATA/switches.json at start.
@@ -163,6 +166,54 @@ def inbox_feed(box):
     return {'inbox': 1, 'items': items, 'more': more}
 
 
+# ---------- links an agent can hand the owner (wizard-mail#93, switch agent-links) ----------
+
+def open_link(place, *parts):
+    """A relative link that opens Mail inside Wizard at one place: #folder=<folder>[:<account>],
+    #msg=<account>:<id>:<folder> or #draft=<account>:<message id>[:<draft id>] (web/app.js openFromLink)."""
+    where = f'#{place}=' + ':'.join(urllib.parse.quote(str(x), safe='@') for x in parts if x)
+    return f'/wizard-os-home/?open={APP_ID}&page=' + urllib.parse.quote(where, safe='@')
+
+
+def message_link(m, folder=None):
+    """The link of one message from mail_list or mail_read. A draft opens in the Send screen."""
+    labels = m.get('labels') or []
+    if folder == 'drafts' or m.get('draft_id') or 'DRAFT' in labels:
+        draft_id = m.get('draft_id')
+        return open_link('draft', m['account'], m['id'], draft_id if draft_id != m['id'] else None)
+    if folder in (None, 'all'):  # Gmail's labels say where it is; otherwise Mail shows it as an Inbox message
+        folder = next((f for f in ('inbox', 'trash', 'sent') if f.upper() in labels), 'inbox')
+    return open_link('msg', m['account'], m['id'], folder)
+
+
+def add_links(name, value, args):
+    """The answer of mail_list, mail_read or mail_draft with a `link` for each item it names."""
+    if name == 'mail_list':
+        folder = value.get('folder')
+        account = args.get('account') if args.get('account') not in (None, '', 'all') else None
+        # A copy: the list may be the cached answer.
+        value = {**value, 'messages': [{**m, 'link': message_link(m, folder)} for m in value['messages']]}
+        if folder != 'all':  # Mail has no All mail folder to open
+            value['folder_link'] = open_link('folder', folder, account)
+    elif name == 'mail_read' and value['message'].get('id'):
+        value['message']['link'] = message_link(value['message'])
+    elif name == 'mail_draft':
+        draft = value.get('draft') or {}
+        value['folder_link'] = open_link('folder', 'drafts', args['account'])
+        mid = draft.get('message_id') or draft.get('id')
+        if mid:
+            draft['link'] = message_link({'account': args['account'], 'id': mid, 'draft_id': draft.get('id')}, 'drafts')
+        value['next'] = ('Saved in Drafts, not sent. Give the owner draft.link as a Markdown link: one tap opens this draft in Mail, '
+                         'ready for him to send.' if mid else 'Saved in Drafts, not sent. Give the owner folder_link as a Markdown link.')
+    return value
+
+
+LINK_NOTE = {
+    'mail_list': ' Each message has a `link` and the list a `folder_link`: when you mention one to the owner, give it as a Markdown link.',
+    'mail_read': ' `link` opens this message in Mail: give it to the owner as a Markdown link when you mention it.',
+    'mail_draft': ' Give him draft.link as a Markdown link: it opens this draft in Mail, ready to send.',
+}
+
 # ---------- MCP: read, search and draft. Never send. ----------
 
 TOOLS = [
@@ -215,13 +266,15 @@ def rpc(app, message, caller=None):
     if 'id' not in message:
         return None
     rid, method, params = message['id'], message['method'], message.get('params') or {}
+    links = switch_on(app.config, 'agent-links')
     if method == 'initialize':
         return {'jsonrpc': '2.0', 'id': rid, 'result': {'protocolVersion': '2025-06-18', 'capabilities': {'tools': {}},
                                                         'serverInfo': {'name': APP_ID, 'version': VERSION}}}
     if method == 'ping':
         return {'jsonrpc': '2.0', 'id': rid, 'result': {}}
     if method == 'tools/list':
-        return {'jsonrpc': '2.0', 'id': rid, 'result': {'tools': TOOLS}}
+        return {'jsonrpc': '2.0', 'id': rid, 'result': {'tools': [
+            {**t, 'description': t['description'] + LINK_NOTE.get(t['name'], '')} for t in TOOLS] if links else TOOLS}}
     if method != 'tools/call' or not isinstance(params, dict):
         return {'jsonrpc': '2.0', 'id': rid, 'error': {'code': -32601, 'message': 'Method not found'}}
     name, args = params.get('name'), params.get('arguments') or {}
@@ -246,6 +299,8 @@ def rpc(app, message, caller=None):
             value.pop('changed', None)  # ids are noise for the agent; the count is the answer
         else:
             return {'jsonrpc': '2.0', 'id': rid, 'error': {'code': -32602, 'message': 'Unknown tool'}}
+        if links:
+            value = add_links(name, value, args)
         return {'jsonrpc': '2.0', 'id': rid, 'result': {'content': [{'type': 'text', 'text': json.dumps(value)}], 'structuredContent': value, 'isError': False}}
     except MailError as problem:
         error = problem.as_dict()
@@ -454,6 +509,9 @@ def handler_for(app):
                         self.end_headers()
                         self.wfile.write(data)
                         return
+                    if path == '/api/draft':
+                        # The draft a link names (wizard-mail#93), also after it was edited.
+                        return self.send_json(200, box.find_draft(query.get('account'), query.get('id'), query.get('draft')))
                     if path == '/api/message':
                         return self.send_json(200, box.read(query.get('account'), query.get('id'), query.get('images') == '1', OWNER))
                     raise MailError(404, 'not_found', 'Not found.')
