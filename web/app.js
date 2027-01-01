@@ -1696,8 +1696,8 @@
     if (window.WizardApp && WizardApp.badge) WizardApp.badge.set(unreadKeys.size, { more: unreadMore });
     showCounts();
   }
-  // Links that open one place in Mail, each part encoded: #msg=<account>:<id>[:<folder>] (Wizard's inbox, and the agent's
-  // tools), #folder=<folder>[:<account>] and #draft=<account>:<message id>[:<draft id>] (the agent's tools, issue 93).
+  // Links that open one place in Mail, each part encoded: #msg=<account>:<id> (Wizard's inbox), and from the agent's
+  // tools (issue 93) #msg=<account>:<id>:<folder>, #folder=<folder>[:<account>] and #draft=<account>:<message id>[:<draft id>].
   function openFromLink() {
     const hit = /^#(msg|folder|draft)=(.+)$/.exec(location.hash || '');
     if (!hit) return;

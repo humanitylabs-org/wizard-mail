@@ -95,13 +95,15 @@ class LinkTests(test_mail.HttpBase):
         inbox = self.tool('mail_list')
         self.assertEqual(self.place(inbox['folder_link']), ['#folder', 'inbox'])
         for m in inbox['messages']:
-            self.assertEqual(self.place(m['link']), ['#msg', m['account'], m['id']])
-        self.assertEqual(self.place(self.tool('mail_read', account=ME, id='g0')['message']['link']), ['#msg', ME, 'g0'])
+            self.assertEqual(self.place(m['link']), ['#msg', m['account'], m['id'], 'inbox'])
+        self.assertEqual(self.place(self.tool('mail_read', account=ME, id='g0')['message']['link']), ['#msg', ME, 'g0', 'inbox'])
         sent = self.tool('mail_list', folder='sent', account='microsoft:me@outlook.com')
         self.assertEqual(self.place(sent['messages'][0]['link'])[3:], ['sent'])
         everything = self.tool('mail_list', folder='all', account=ME)
         self.assertNotIn('folder_link', everything)
         self.assertEqual(self.place(everything['messages'][0]['link'])[0], '#draft')
+        labelled = {'account': ME, 'id': 'x', 'labels': ['SENT']}
+        self.assertEqual(self.place(test_mail.server.message_link(labelled, 'all')), ['#msg', ME, 'x', 'sent'])
         described = {t['name']: t['description'] for t in self.mcp('tools/list')['tools']}
         self.assertTrue(all('Markdown link' in described[n] for n in ('mail_list', 'mail_read', 'mail_draft')))
         self.turn(False)  # the cached list never kept a link

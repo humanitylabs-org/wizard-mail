@@ -170,17 +170,20 @@ def inbox_feed(box):
 
 def open_link(place, *parts):
     """A relative link that opens Mail inside Wizard at one place: #folder=<folder>[:<account>],
-    #msg=<account>:<id>[:<folder>] or #draft=<account>:<message id>[:<draft id>] (web/app.js openFromLink)."""
+    #msg=<account>:<id>:<folder> or #draft=<account>:<message id>[:<draft id>] (web/app.js openFromLink)."""
     where = f'#{place}=' + ':'.join(urllib.parse.quote(str(x), safe='@') for x in parts if x)
     return f'/wizard-os-home/?open={APP_ID}&page=' + urllib.parse.quote(where, safe='@')
 
 
 def message_link(m, folder=None):
     """The link of one message from mail_list or mail_read. A draft opens in the Send screen."""
-    if folder == 'drafts' or m.get('draft_id') or 'DRAFT' in (m.get('labels') or []):
+    labels = m.get('labels') or []
+    if folder == 'drafts' or m.get('draft_id') or 'DRAFT' in labels:
         draft_id = m.get('draft_id')
         return open_link('draft', m['account'], m['id'], draft_id if draft_id != m['id'] else None)
-    return open_link('msg', m['account'], m['id'], folder if folder in ('sent', 'archive', 'trash') else None)
+    if folder in (None, 'all'):  # Gmail's labels say where it is; otherwise Mail shows it as an Inbox message
+        folder = next((f for f in ('inbox', 'trash', 'sent') if f.upper() in labels), 'inbox')
+    return open_link('msg', m['account'], m['id'], folder)
 
 
 def add_links(name, value, args):
