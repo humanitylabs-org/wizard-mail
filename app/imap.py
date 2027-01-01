@@ -294,14 +294,17 @@ class Session:
             self.folder_cache[key] = (time.time() + FOLDERS_TTL, found)
         return found
 
+    def make(self, name):
+        if self.conn.create(_quote(name))[0] != 'OK':
+            raise MailError(502, 'source_error', f'This mailbox has no {name} folder and Mail could not make one.', source=SOURCE_ID)
+        with self.cache_lock:
+            self.folder_cache.pop(self.entry['email'], None)
+        return name
+
     def select(self, fkey, readonly=True, create=False):
         name = self.folders().get(fkey)
         if not name and create and fkey == 'drafts':
-            name = 'Drafts'
-            if self.conn.create(_quote(name))[0] != 'OK':
-                raise MailError(502, 'source_error', 'This mailbox has no Drafts folder and Mail could not make one.', source=SOURCE_ID)
-            with self.cache_lock:
-                self.folder_cache.pop(self.entry['email'], None)
+            name = self.make('Drafts')
         if not name:
             return None
         _ok(self.conn.select(_quote(name), readonly=readonly), 'open that folder')
@@ -502,7 +505,7 @@ class ImapSource(Source):
                 a.get('trashed') is False or a.get('archived') is False) and folder != 'inbox' else None
             new_id = a.get('id')
             if to and to != folder:
-                target = s.folders().get(to)
+                target = s.folders().get(to) or (s.make('Trash') if to == 'trash' else None)
                 if not target:
                     raise MailError(409, 'no_folder', f'This mailbox has no {to.capitalize()} folder.', source=SOURCE_ID)
                 new_id = self._move(s, uid, target, to)

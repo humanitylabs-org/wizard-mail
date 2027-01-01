@@ -238,6 +238,12 @@ class ImapSourceTests(Base):
         self.assertNotIn('Other app draft', listed)   # flagged \\Deleted: hidden, as in other mail apps
         self.assertEqual(listed, ['Hi', 'Hi'])   # one per round; the edited-away copy is gone or hidden
 
+    def test_a_mailbox_without_trash_gets_one(self):
+        del self.world['special']['Trash'], self.world['folders']['Trash']
+        d = self.tool('mail_draft', to=['zoe@example.com'], subject='Hi', body='1')
+        self.tool('mail_update', id=d['draft']['id'], trashed=True)
+        self.assertEqual((len(self.world['folders']['Drafts']), len(self.world['folders']['Trash'])), (0, 1))
+
     def test_capabilities_are_read_again_after_login(self):
         class Conn:
             capabilities = ('IMAP4REV1', 'AUTH=PLAIN')
@@ -398,6 +404,21 @@ class ImapRouteTests(Base):
         self.assertEqual(len(self.world['folders']['Drafts']), 1)
         with self.assertRaises(sources.MailError):
             self.app.mailbox.send('imap:me@example.org', 'drafts.7.1', 'agent:main')
+        # It may discard the draft it wrote (wizard-os#2015), also when the owner's edit gave it a new id; only that one.
+        mine = self.req('POST', '/api/draft', {'account': 'imap:me@example.org', 'to': ['zoe@example.com'], 'subject': 'Mine', 'body': 'x'})[1]['draft']
+        made = out['result']['structuredContent']['draft']
+        now = self.req('POST', '/api/draft', {'account': 'imap:me@example.org', 'draft_id': made['id'], 'body': 'ok!'})[1]['draft']
+        now = self.req('POST', '/api/draft', {'account': 'imap:me@example.org', 'draft_id': now['id'], 'body': 'ok!!'})[1]['draft']
+        self.assertNotEqual(now['id'], made['id'])
+        box = server.App(self.app.config).mailbox   # after a restart
+        box.sources['imap'] = self.app.mailbox.sources['imap']
+        with self.assertRaises(sources.MailError):
+            box.delete_draft('imap:me@example.org', mine['id'], 'agent:main')
+        box.delete_draft('imap:me@example.org', made['id'], 'agent:main')   # the id the agent got
+        self.assertEqual(box.written.rows, {})
+        left = box.list('imap:me@example.org', 'drafts')['messages']
+        self.assertEqual([m['subject'] for m in left], ['Mine'])
+        self.assertEqual(len(self.world['folders']['Trash']), 1)
         names = [t['name'] for t in server.TOOLS]
         self.assertFalse([n for n in names if 'imap' in n or 'send' in n])
 

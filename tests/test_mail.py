@@ -833,7 +833,7 @@ class HttpTests(HttpBase):
         msg = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'}
         status, v, _ = self.req('POST', '/mcp', msg, headers={'Host': f'127.0.0.1:{self.port}'}, owner=False)
         names = {t['name'] for t in v['result']['tools']}
-        self.assertEqual(names, {'mail_accounts', 'mail_list', 'mail_read', 'mail_draft', 'mail_mark_all_read'})
+        self.assertEqual(names, {'mail_accounts', 'mail_list', 'mail_read', 'mail_draft', 'mail_delete_draft', 'mail_mark_all_read'})
         self.assertEqual(self.req('POST', '/mcp', msg, owner=False)[0], 401)  # shell host, not box-local
         self.assertEqual(self.req('POST', '/mcp', msg, headers={'Host': f'127.0.0.1:{self.port}', 'Origin': 'https://x'}, owner=False)[0], 403)
         call = lambda name, args: self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 2, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}},
