@@ -78,8 +78,8 @@ class Levels(unittest.TestCase):
         doc = self.doc()
         undated, silent = al.Agent.named('undated', '', 0), al.Agent.named('silent')
         self.assertEqual([self.level(doc, c) for c in ('agent:main', 'agent:hermes', self.OLD, undated, self.NEW, silent)],
-                         ['draft_only', 'draft_only', 'draft_only', 'draft_only', 'no_access', 'no_access'])
-        self.assertEqual([self.level(self.doc(False), c) for c in ('agent:hermes', self.OLD, self.NEW)], ['draft_only', 'no_access', 'no_access'])
+                         ['draft_only', 'draft_only', 'draft_only', 'draft_only', 'no_access', 'draft_only'])  # silent: an older Agent Service, which says no date
+        self.assertEqual([self.level(self.doc(False), c) for c in ('agent:hermes', self.OLD, self.NEW, silent)], ['draft_only', 'no_access', 'no_access', 'no_access'])
 
     def test_the_owner_sets_one_agent(self):
         doc = self.doc()

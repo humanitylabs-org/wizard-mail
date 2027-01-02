@@ -460,7 +460,7 @@ def handler_for(app):
                 raise MailError(401, 'not_box_local', 'MCP is for agents on this box.')
             caller = app.callers.resolve(self.headers)
             if caller.startswith('app:'):
-                raise Refused(403, 'agents_only', 'These tools are for agents. Use the app this mail is in.')
+                return sources_mod.agent('main')  # another app for the owner: what the main agent may, never more
             app.imap_access.seen(caller)
             return caller
 

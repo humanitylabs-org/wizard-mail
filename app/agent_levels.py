@@ -216,7 +216,9 @@ def _level(doc, row, since):
     if 'mail' in row:
         return row['mail']
     before = doc.get('before') if isinstance(doc.get('before'), dict) else {}
-    return before.get('mail') if isinstance(since, int) and since <= before.get('at', -1) else 'no_access'
+    # An Agent Service that does not say since when: no agent loses its mail because this app updated first. Once it
+    # says, an agent made later is at No access.
+    return before.get('mail', 'no_access') if since is None or since <= before.get('at', -1) else 'no_access'
 
 
 def seen(doc, caller, now=None):
