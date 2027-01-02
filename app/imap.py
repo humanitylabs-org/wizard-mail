@@ -28,6 +28,7 @@ import time
 from email.message import EmailMessage
 from pathlib import Path
 
+from agent_levels import LABELS, RANK
 from sources import EMAIL, MailError, Source
 
 SOURCE_ID = 'imap'
@@ -380,9 +381,12 @@ class ImapSource(Source):
 
     TOOLS = ['mail_search', 'mail_get', 'mail_update', 'mail_draft', 'mail_attachment']
 
-    def __init__(self, accounts, connector=connect):
+    # What each tool needs from an agent: the same levels the source apps keep for theirs (wizard-os#2076).
+    NEEDS = {'mail_search': 'read_only', 'mail_get': 'read_only', 'mail_update': 'draft_only', 'mail_draft': 'draft_only'}
+
+    def __init__(self, accounts, connector=connect, access=None):
         self.id, self.base, self.timeout, self.grants = SOURCE_ID, 'imap:', TIMEOUT, None
-        self.accounts, self.connector = accounts, connector
+        self.accounts, self.connector, self.access = accounts, connector, access
 
     def session(self, address):
         entry = self.accounts.get(str(address or '').lower())
@@ -394,6 +398,7 @@ class ImapSource(Source):
         if method == 'GET' and path == '/v1/status':
             return {'accounts': [{'email': a['email'], 'label': a.get('label') or '', 'status': 'active', 'via': 'imap',
                                   'services': ['mail']} for a in self.accounts.all().values()],
+                    **({'mail_access': self._level(caller)} if self.access else {}),
                     'mail_calendar': {'contract': 'wizard.mail-calendar/1', 'tools': self.TOOLS}}
         tool = path.rsplit('/', 1)[-1]
         args = body if isinstance(body, dict) else {}
@@ -401,6 +406,11 @@ class ImapSource(Source):
             if caller != 'owner':
                 raise MailError(403, 'agent_send_refused', 'Agents can\'t send mail. Only the owner sends, from Mail.')
             raise MailError(409, 'imap_no_send', NO_SEND, source=SOURCE_ID)
+        if self.access and caller != 'owner':
+            have = self._level(caller)
+            if RANK[have['level']] < RANK[self.NEEDS.get(tool, 'draft_only')] or tool == 'mail_attachment':
+                raise MailError(403, 'agent_access_denied', f"This agent's access to mail is {have['label']}. The owner changes it in "
+                                                            'Mail > Settings > Agent access.', source=SOURCE_ID)
         handler = {'mail_search': self.search, 'mail_get': self.get, 'mail_update': self.update,
                    'mail_draft': self.draft, 'mail_attachment': self.attachment}.get(tool)
         if not handler:
@@ -409,6 +419,10 @@ class ImapSource(Source):
             return handler(args)
         except (imaplib.IMAP4.error, OSError, ssl.SSLError, socket.timeout):
             raise MailError(503, 'source_unavailable', 'The IMAP server stopped answering. Try again.', source=SOURCE_ID) from None
+
+    def _level(self, caller):
+        level = self.access.level(None if caller == 'owner' else caller)
+        return {'level': level, 'label': LABELS[level]}
 
     # ----- tools -----
     def search(self, a):

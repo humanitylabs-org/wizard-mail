@@ -1,6 +1,6 @@
 /* Mail Settings, modelled on Wizard Messenger's Settings (Miguel): "Connected accounts" as flat brand tiles with a
- * green dot, a + tile that opens the in-app Quick connect sheet (connect.js), and "Agent access": one row with the
- * same picker as Messenger (No access / Read-only / Draft only (recommended)).
+ * green dot, a + tile that opens the in-app Quick connect sheet (connect.js), and "Agent access": a row per
+ * agent with the same picker as Messenger (No access / Read-only / Draft only (recommended)).
  *
  * The level is kept and enforced by the source apps (wizard-google, wizard-microsoft: agent_access.py), so it holds
  * even when an agent calls their tools directly. This screen reads and writes it through their owner routes on this
@@ -26,7 +26,6 @@
   const VIA = { composio: 'Quick connect', 'own-client': 'Your own Google app', 'own-app': 'Your own Microsoft app' };
   const LEVEL_TEXT = { no_access: 'Agents can\'t read your mail.', read_only: 'Agents read and search your mail. They can\'t draft or send.',
     draft_only: 'Agents read, sort and write drafts. Only you send, from Mail.' };
-  const RANK = { no_access: 0, read_only: 1, draft_only: 2 };
 
   function el(tag, text, cls, attrs) {
     const n = document.createElement(tag);
@@ -69,10 +68,10 @@
       if (!s.available) return { id: s.id, available: false, accounts: [], access: null };
       if (s.id === 'imap') {
         // IMAP accounts (wizard-mail#75): Mail itself keeps them; agents may read and draft, never send.
-        let found = [];
-        try { found = (await opts.api('api/imap')).accounts || []; } catch (_) {}
+        let found = [], access = null;
+        try { const v = await opts.api('api/imap'); found = v.accounts || []; if (found.length) access = v.agent_access || null; } catch (_) {}
         const byMail = Object.fromEntries(found.map(a => [a.email, a]));
-        return { id: s.id, available: true, imap: true, access: null,
+        return { id: s.id, available: true, imap: true, access,
           accounts: s.accounts.map(a => ({ email: a.email, label: a.label, status: a.status, via: 'imap', services: ['mail'],
             host: byMail[a.email] ? `${byMail[a.email].host}:${byMail[a.email].port}` : '' })) };
       }
@@ -144,7 +143,7 @@
     const old = data.sources.filter(s => s.available && !s.imap && !s.access && s.accounts.length);
     const out = [el('h3', 'Agent access', 'wst-h')];
     const imap = data.sources.some(s => s.imap && s.accounts.length)
-      ? el('p', 'IMAP accounts: agents read, search and write drafts. Nobody sends from them in Mail.', 'wst-muted') : null;
+      ? el('p', 'IMAP accounts: nobody sends from them in Mail.', 'wst-muted') : null;
     if (!known.length) {
       if (imap && !old.length) { out.push(imap); return out; }
       out.push(el('p', old.length ? `Update the ${old.map(s => NAMES[s.id]).join(' and ')} app to choose what agents may do.`
@@ -152,38 +151,58 @@
       if (imap) out.push(imap);
       return out;
     }
-    // One level for every source; if they ever differ, show the stricter one (choosing sets both).
-    const level = known.map(s => s.access.mail).sort((x, y) => RANK[x] - RANK[y])[0];
+    // A row per agent (wizard-os#2076). Choosing sets the level at every source. A row shows what the
+    // sources with an account say, and no level when they differ: never one that an account does not have. A source app without a level per agent yet only has the one for all: the main row's.
     const levels = known[0].access.levels;
+    const rows = new Map([['main', known.flatMap(s => s.access.agents || []).find(a => a.main) || { id: 'main', label: 'Agents' }]]);
+    for (const s of known) for (const a of s.access.agents || []) if (!rows.has(a.id) && !a.others) rows.set(a.id, a);
+    const others = known.flatMap(s => s.access.agents || []).find(a => a.others);  // last: earlier agents that are not listed
+    if (others) rows.set(others.id, others);
+    const at = (s, id) => id === 'main' ? s.access.mail : ((s.access.agents || []).find(a => a.id === id) || {}).level;
+    const used = known.some(s => s.accounts.length) ? known.filter(s => s.accounts.length) : known;
+    // A source that does not list an agent yet may still serve it, at the level of its other earlier agents.
+    const has = (s, id) => at(s, id) || ((s.access.agents || []).find(a => a.others) || {}).level;
+    const differs = id => new Set(used.map(s => has(s, id)).filter(Boolean)).size > 1;
+    const shown = id => differs(id) ? '' : used.map(s => has(s, id)).concat(known.map(s => at(s, id))).find(Boolean);
+    const single = rows.size === 1;
     const group = el('div', null, 'wst-group');
-    const row = el('div', null, 'wst-row');
-    const choice = el('select', null, 'wst-level', { 'aria-label': 'What your agents may do with mail' });
-    for (const l of levels) {
-      const o = el('option', l.label + (l.recommended ? ' (recommended)' : ''), null, { value: l.id, title: LEVEL_TEXT[l.id] || l.what });
-      choice.append(o);
+    const note = el('p', LEVEL_TEXT[shown('main')] || '', 'wst-note');
+    for (const agent of rows.values()) {
+      const row = el('div', null, 'wst-row');
+      const choice = el('select', null, 'wst-level', { 'aria-label': single ? 'What your agents may do with mail' : `What ${agent.label} may do with mail` });
+      for (const l of levels) {
+        const o = el('option', l.label + (l.recommended ? ' (recommended)' : ''), null, { value: l.id, title: LEVEL_TEXT[l.id] || l.what });
+        choice.append(o);
+      }
+      if (differs(agent.id)) choice.prepend(el('option', 'Set differently', null, { value: '', disabled: '' }));
+      choice.value = shown(agent.id);
+      choice.onchange = async () => {
+        const want = choice.value;
+        choice.disabled = true;
+        try {
+          // With one choice on screen it goes out for all agents. Only a source with earlier agents takes their row.
+          for (const s of known.filter(x => agent.others ? at(x, agent.id) : x.access.agents || agent.id === 'main')) {
+            const body = s.access.agents && !single ? { mail: want, agent: agent.id } : { mail: want };
+            s.access = (s.imap ? await opts.api('api/imap/agent-access', body) : s.connected ? await opts.api('api/connected-agent-access', body)
+              : await client(s.id).api('api/agent-access', body)).agent_access;
+          }
+          note.textContent = LEVEL_TEXT[want] || '';
+          say(`${single ? 'Agent access' : agent.label}: ${levels.find(l => l.id === want).label}`);
+        } catch (e) {
+          choice.value = shown(agent.id);
+          say(e.message);
+        } finally { choice.disabled = false; }
+      };
+      row.append(el('strong', single ? 'Agents' : agent.label, 'wst-agent', { title: agent.label }), choice);
+      group.append(row);
     }
-    choice.value = level;
-    const note = el('p', LEVEL_TEXT[level] || '', 'wst-note');
-    choice.onchange = async () => {
-      const want = choice.value;
-      choice.disabled = true;
-      try {
-        for (const s of known) {
-          s.access = s.connected ? (await opts.api('api/connected-agent-access', { mail: want })).agent_access
-            : (await client(s.id).api('api/agent-access', { mail: want })).agent_access;
-        }
-        note.textContent = LEVEL_TEXT[want] || '';
-        say(`Agent access: ${levels.find(l => l.id === want).label}`);
-      } catch (e) {
-        choice.value = level;
-        say(e.message);
-      } finally { choice.disabled = false; }
-    };
-    row.append(el('strong', 'Agents', 'wst-agent'), choice);
-    group.append(row);
     out.push(group, note);
+    if (known.some(s => s.access.agents)) out.push(el('p', 'Each agent has its own level. A new agent starts at No access and shows here once it has looked for mail.'
+      + (others ? ' Other agents: the ones you already had that are not listed here.' : ''), 'wst-muted'));
+    const shared = known.filter(s => !s.access.agents);
+    if (shared.length && !single) out.push(el('p', `Update the ${shared.map(s => NAMES[s.id]).join(' and ')} app: until then all agents share one level there.`, 'wst-muted'));
     if (imap) out.push(imap);
-    if (known.some(s => s.access.mail !== level)) out.push(el('p', 'Google and Microsoft were set differently; choosing sets both.', 'wst-muted'));
+    if ([...rows.keys()].some(differs)) out.push(el('p', '"Set differently": not the same for all your accounts; choosing sets them all.', 'wst-muted'));
     return out;
   }
 
