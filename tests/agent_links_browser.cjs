@@ -1,4 +1,4 @@
-// wizard-mail issue 93 (switch agent-links): the links Mail's tools give the agent, tapped in a chat in the real Wizard
+// wizard-mail issue 93 (one-tap mail links): the links Mail's tools give the agent, tapped in a chat in the real Wizard
 // phone and desktop shells (SHELL_DIR = a wizard-ux checkout). The links come from Mail's own MCP over a stand-in Gmail
 // (links_server.py), and Mail's pages and API are the real server. A draft link opens that draft in the Send screen, also
 // with Mail already open, after an edit, and not over a mail being written; a folder link opens Drafts; a message link
