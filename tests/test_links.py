@@ -1,4 +1,4 @@
-"""One-tap mail links from the agent (wizard-mail#93, switch agent-links)."""
+"""One-tap mail links from the agent (wizard-mail#93)."""
 import json
 import sys
 import unittest
@@ -46,10 +46,6 @@ class LinkTests(test_mail.HttpBase):
         super().setUp()
         gmail_drafts(self.g)
 
-    def turn(self, on):
-        status, _, _ = self.req('POST', '/api/switches', {'id': 'agent-links', 'on': on}, headers={'X-Wizard-Request': None, 'X-Wizard-Switch': '1'})
-        self.assertEqual(status, 200)
-
     def mcp(self, method, params=None):
         return self.req('POST', '/mcp', {'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params or {}},
                         headers={'Host': f'127.0.0.1:{self.port}'}, owner=False)[1]['result']
@@ -75,15 +71,12 @@ class LinkTests(test_mail.HttpBase):
         q = {'account': account, 'id': mid, **({'draft': did[0]} if did else {})}
         return self.req('GET', '/api/draft?' + urllib.parse.urlencode(q))[:2]
 
-    def test_off_adds_nothing(self):
-        self.assertEqual(self.mcp('tools/list')['tools'], test_mail.server.TOOLS)
-        made = self.tool('mail_draft', account=ME, to=['anna@example.com'], subject='Hi', body='x')
-        answers = [made, self.tool('mail_list', folder='drafts'), self.tool('mail_list'), self.tool('mail_read', account=ME, id='g0')]
-        self.assertNotIn('link"', json.dumps(answers))
-        self.assertEqual(made['next'], 'Saved in Drafts, not sent. Tell the owner it is waiting in Mail.')
+    def test_links_are_on_for_everyone_with_no_switch(self):
+        status, _, _ = self.req('POST', '/api/switches', {'id': 'agent-links', 'on': False}, headers={'X-Wizard-Request': None, 'X-Wizard-Switch': '1'})
+        self.assertEqual(status, 404)
+        self.assertIn('link', self.tool('mail_list')['messages'][0])
 
     def test_every_item_gets_a_link(self):
-        self.turn(True)
         made = self.tool('mail_draft', account=ME, to=['anna@example.com'], subject='Hi', body='x')
         self.assertEqual(self.place(made['draft']['link']), ['#draft', ME, 'msg-d1-1', 'd1'])
         self.assertEqual(self.place(made['folder_link']), ['#folder', 'drafts', ME])
@@ -108,11 +101,8 @@ class LinkTests(test_mail.HttpBase):
             self.assertEqual(self.place(link), ['#msg', account, mid, folder])
         described = {t['name']: t['description'] for t in self.mcp('tools/list')['tools']}
         self.assertTrue(all('Markdown link' in described[n] for n in ('mail_list', 'mail_read', 'mail_draft')))
-        self.turn(False)  # the cached list never kept a link
-        self.assertNotIn('link"', json.dumps(self.tool('mail_list')))
 
     def test_a_draft_link_survives_edits_and_ends_with_the_draft(self):
-        self.turn(True)
         link = self.tool('mail_draft', account=ME, to=['anna@example.com'], subject='One', body='x')['draft']['link']
         listed = self.tool('mail_list', folder='drafts', account=ME)['messages'][0]['link']
         self.assertEqual(self.open_draft(link)[1]['message']['subject'], 'One')
