@@ -13,6 +13,8 @@ Who is calling comes from a key, never from a name the caller gives itself (wiza
 
 Levels: the main agent has the level the app always kept. Agents that were there when the app got a level per agent
 keep the level all agents shared then. An agent made later starts at No access until the owner picks one.
+The owner sees and sets every one of them: an agent is listed once it has called, and one row (OTHERS) holds the level
+of the earlier agents that are not listed.
 """
 import hashlib
 import hmac
@@ -37,7 +39,8 @@ KEY_REFUSED = 'gateway_grant_required'
 MAX_AGENTS = 200
 DAY = 86400
 NO_LABEL = 'This agent'  # what the gateway sends for an agent without a label
-SHOWN_DAYS = 30  # Settings lists agents that called in this time
+SHOWN_DAYS = 30  # Settings drops an agent at No access that has not called for this long
+OTHERS = '_before'  # the row for all earlier agents that are not listed; no agent id starts with _
 
 LEVELS = ('no_access', 'read_only', 'draft_only')
 DEFAULT = 'draft_only'  # the main agent's, until the owner picks
@@ -131,9 +134,10 @@ class Grants:
             return {}
         except OSError:
             return None
+        if not stat.S_ISREG(os.fstat(fd).st_mode):  # also a folder, which Docker makes for a missing mounted file
+            os.close(fd)
+            return None
         with os.fdopen(fd, 'rb') as f:
-            if not stat.S_ISREG(os.fstat(fd).st_mode):
-                return None
             raw = f.read(MAX_GRANTS_FILE + 1)
         try:
             if len(raw) > MAX_GRANTS_FILE:
@@ -212,13 +216,16 @@ def level(doc, caller, main):
     return _level(doc, row, row.get('since') if since is None else since)
 
 
+def _earlier(doc, since):
+    """Was this agent there before the app got a level per agent? An Agent Service that does not say since when counts as
+    yes, so no agent loses its mail because this app updated first. Once it says, an agent made later is at No access."""
+    return isinstance(doc.get('before'), dict) and (since is None or since <= doc['before'].get('at', -1))
+
+
 def _level(doc, row, since):
     if 'mail' in row:
         return row['mail']
-    before = doc.get('before') if isinstance(doc.get('before'), dict) else {}
-    # An Agent Service that does not say since when: no agent loses its mail because this app updated first. Once it
-    # says, an agent made later is at No access.
-    return before.get('mail', 'no_access') if since is None or since <= before.get('at', -1) else 'no_access'
+    return doc['before'].get('mail', 'no_access') if _earlier(doc, since) else 'no_access'
 
 
 def seen(doc, caller, now=None):
@@ -228,7 +235,11 @@ def seen(doc, caller, now=None):
     name, now = agent_id(caller), int(time.time() if now is None else now)
     had = _row(doc, name)
     if not had and len(doc['agents']) >= MAX_AGENTS:
-        return False
+        unpicked = [n for n, r in doc['agents'].items() if not isinstance(r, dict) or 'mail' not in r]
+        if not unpicked:
+            return False
+        # The one that called longest ago. Its level does not change: that follows from when it was made.
+        del doc['agents'][min(unpicked, key=lambda n: _row(doc, n).get('seen', 0))]
     row = dict(had)
     if caller.since is not None:
         if had.get('since') not in (None, caller.since):
@@ -250,6 +261,12 @@ def choose(doc, value, agent, main):
         name = agent_id(str(agent))
         if name == MAIN:
             return value
+        if name == OTHERS and isinstance(doc.get('before'), dict):
+            for row in doc['agents'].values():  # the listed agents have their own row: this one does not move them
+                if _earlier(doc, row.get('since')):
+                    row.setdefault('mail', doc['before'].get('mail', 'no_access'))
+            doc['before']['mail'] = value
+            return main
         if not AGENT_ID.fullmatch(name):
             raise Refused(400, 'invalid_agent', 'Invalid agent name.')
         # Also an agent that has not called here yet: the owner's pick counts from its first call.
@@ -265,15 +282,19 @@ def choose(doc, value, agent, main):
 
 
 def listed(doc, main, now=None):
-    """The rows for Settings: the main agent first, then the others that called lately."""
+    """The rows for Settings: the main agent, every other agent that can use mail or called lately, and the earlier
+    agents that are not listed. So nobody has access the owner can't see here."""
     now = time.time() if now is None else now
     agents = doc.get('agents') if isinstance(doc.get('agents'), dict) else {}
     called = lambda row, name: name if row.get('label') in (None, '', NO_LABEL) else row['label']
     out = [{'id': MAIN, 'label': called(_row(doc, MAIN), 'Main agent'), 'level': main, 'main': True}]
     others = [{'id': name, 'label': called(row, name), 'level': _level(doc, row, row.get('since')), 'main': False}
-              for name, row in agents.items() if name != MAIN and AGENT_ID.fullmatch(name) and isinstance(row, dict)
-              and now - row.get('seen', 0) < SHOWN_DAYS * DAY]
-    return [{**r, 'level_label': LABELS.get(r['level'], LABELS['no_access'])} for r in out + sorted(others, key=lambda r: r['label'].casefold())]
+              for name, row in agents.items() if name != MAIN and AGENT_ID.fullmatch(name) and isinstance(row, dict)]
+    out += sorted((r for r in others if r['level'] != 'no_access' or now - agents[r['id']].get('seen', 0) < SHOWN_DAYS * DAY),
+                  key=lambda r: r['label'].casefold())
+    if isinstance(doc.get('before'), dict):
+        out.append({'id': OTHERS, 'label': 'Other agents', 'level': doc['before'].get('mail', 'no_access'), 'main': False, 'others': True})
+    return [{**r, 'level_label': LABELS.get(r['level'], LABELS['no_access'])} for r in out]
 
 
 class MailLevels:
@@ -337,7 +358,7 @@ class MailLevels:
 
     def set_mail(self, value, agent=None):
         """Owner only: one agent's level, or without `agent` the one level for all (`choose`)."""
-        if value not in RANK:
+        if not isinstance(value, str) or value not in RANK:
             raise Refused(400, 'invalid_level', 'Choose No access, Read-only or Draft only.')
         with self.lock:
             main, doc = self.level(), self._doc() or {}  # the owner's pick replaces a corrupt file

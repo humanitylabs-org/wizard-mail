@@ -156,7 +156,9 @@
     // (choosing sets them all). A source app without a level per agent yet only has the one for all: the main row's.
     const levels = known[0].access.levels;
     const rows = new Map([['main', known.flatMap(s => s.access.agents || []).find(a => a.main) || { id: 'main', label: 'Agents' }]]);
-    for (const s of known) for (const a of s.access.agents || []) if (!rows.has(a.id)) rows.set(a.id, a);
+    for (const s of known) for (const a of s.access.agents || []) if (!rows.has(a.id) && !a.others) rows.set(a.id, a);
+    const others = known.flatMap(s => s.access.agents || []).find(a => a.others);  // last: earlier agents that are not listed
+    if (others) rows.set(others.id, others);
     const at = (s, id) => id === 'main' ? s.access.mail : ((s.access.agents || []).find(a => a.id === id) || {}).level;
     const strictest = id => known.map(s => at(s, id)).filter(Boolean).sort((x, y) => RANK[x] - RANK[y])[0];
     const single = rows.size === 1;
@@ -174,8 +176,9 @@
         const want = choice.value;
         choice.disabled = true;
         try {
-          for (const s of known.filter(x => x.access.agents || agent.id === 'main')) {
-            const body = s.access.agents ? { mail: want, agent: agent.id } : { mail: want };
+          // With one choice on screen it goes out for all agents. Only a source with earlier agents takes their row.
+          for (const s of known.filter(x => agent.others ? at(x, agent.id) : x.access.agents || agent.id === 'main')) {
+            const body = s.access.agents && !single ? { mail: want, agent: agent.id } : { mail: want };
             s.access = (s.imap ? await opts.api('api/imap/agent-access', body) : s.connected ? await opts.api('api/connected-agent-access', body)
               : await client(s.id).api('api/agent-access', body)).agent_access;
           }
@@ -190,7 +193,8 @@
       group.append(row);
     }
     out.push(group, note);
-    if (known.some(s => s.access.agents)) out.push(el('p', 'Each agent has its own level. A new agent starts at No access and shows here once it has looked for mail.', 'wst-muted'));
+    if (known.some(s => s.access.agents)) out.push(el('p', 'Each agent has its own level. A new agent starts at No access and shows here once it has looked for mail.'
+      + (others ? ' Other agents: the ones you already had that are not listed here.' : ''), 'wst-muted'));
     const shared = known.filter(s => !s.access.agents);
     if (shared.length && !single) out.push(el('p', `Update the ${shared.map(s => NAMES[s.id]).join(' and ')} app: until then all agents share one level there.`, 'wst-muted'));
     if (imap) out.push(imap);

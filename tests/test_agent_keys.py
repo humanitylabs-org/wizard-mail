@@ -75,7 +75,7 @@ class AgentKeys(test_mail.HttpBase):
             source.tool('mail_search', {}, ask(new))
         self.mcp(LIST, **new)
         status, value, _ = self.req('GET', '/api/imap')
-        self.assertEqual([(a['id'], a['level']) for a in value['agent_access']['agents']], [('main', 'draft_only'), ('new', 'no_access')])
+        self.assertEqual([(a['id'], a['level']) for a in value['agent_access']['agents']], [('main', 'draft_only'), ('new', 'no_access'), ('_before', 'draft_only')])
         status, value, _ = self.req('POST', '/api/imap/agent-access', {'mail': 'read_only', 'agent': 'new'})
         self.assertEqual((status, value['agent_access']['mail']), (200, 'draft_only'))
         self.assertEqual(source.tool('mail_search', {}, ask(new)), {'messages': []})

@@ -60,6 +60,9 @@ class WhoIsCalling(unittest.TestCase):
         self.file.unlink()
         self.file.symlink_to(other)
         self.assertEqual(self.refused({})[0], 401)
+        self.file.unlink()
+        self.file.mkdir()
+        self.assertEqual(self.refused({})[0], 401)
 
 
 class Levels(unittest.TestCase):
@@ -112,8 +115,31 @@ class Levels(unittest.TestCase):
         al.seen(doc, self.OLD, now=400)
         al.seen(doc, self.NEW, now=400 + 31 * al.DAY)
         self.assertEqual([(r['id'], r['label'], r['level']) for r in al.listed(doc, 'draft_only', now=500)],
-                         [('main', 'Main agent', 'draft_only'), ('new', 'New', 'no_access'), ('old', 'Old', 'draft_only')])
-        self.assertEqual([r['id'] for r in al.listed(doc, 'draft_only', now=400 + 31 * al.DAY)], ['main', 'new'])
+                         [('main', 'Main agent', 'draft_only'), ('new', 'New', 'no_access'), ('old', 'Old', 'draft_only'), ('_before', 'Other agents', 'draft_only')])
+        # An agent that can use mail stays listed however long it is quiet; one at No access goes after a month.
+        self.assertEqual([r['id'] for r in al.listed(doc, 'draft_only', now=400 + 90 * al.DAY)], ['main', 'old', '_before'])
+        self.assertEqual([r['id'] for r in al.listed(self.doc(False), 'draft_only')], ['main'])  # a fresh install has no earlier agents
+
+    def test_the_owner_lowers_earlier_agents_that_never_called(self):
+        doc, quiet = self.doc(), al.Agent.named('quiet', '', 50)
+        al.seen(doc, self.OLD, now=400)
+        al.seen(doc, self.NEW, now=400)
+        self.assertEqual(al.choose(doc, 'no_access', al.OTHERS, 'draft_only'), 'draft_only')
+        # The listed agents have their own row and keep what it shows.
+        self.assertEqual([self.level(doc, c) for c in ('agent:main', self.OLD, self.NEW, quiet)], ['draft_only', 'draft_only', 'no_access', 'no_access'])
+        al.choose(doc, 'read_only', al.OTHERS, 'draft_only')
+        self.assertEqual([self.level(doc, c) for c in (self.OLD, self.NEW, quiet)], ['draft_only', 'no_access', 'read_only'])
+        with self.assertRaises(al.Refused):
+            al.choose(self.doc(False), 'read_only', al.OTHERS, 'draft_only')
+
+    def test_nobody_has_access_the_owner_cannot_see(self):
+        doc = self.doc()
+        al.choose(doc, 'read_only', 'picked', 'draft_only')
+        for n in range(al.MAX_AGENTS + 20):
+            al.seen(doc, al.Agent.named(f'a{n}', '', 100), now=400 + n)
+        self.assertEqual(len(doc['agents']), al.MAX_AGENTS)
+        ids = [r['id'] for r in al.listed(doc, 'draft_only', now=1000)]
+        self.assertEqual([x in ids for x in ('picked', 'a0', f'a{al.MAX_AGENTS + 19}', al.OTHERS)], [True, False, True, True])
 
     def test_the_file_survives_a_restart_and_a_corrupt_one_opens_nothing(self):
         path = Path(tempfile.mkdtemp()) / 'levels.json'
@@ -126,12 +152,14 @@ class Levels(unittest.TestCase):
         levels.set_mail('no_access', 'old')
         again = al.MailLevels(path)
         again.start(True)
-        self.assertEqual([(r['id'], r['level_label']) for r in again.mail_view()['agents']], [('main', 'Read-only'), ('old', 'No access')])
+        self.assertEqual([(r['id'], r['level_label']) for r in again.mail_view()['agents']], [('main', 'Read-only'), ('old', 'No access'), ('_before', 'Read-only')])
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
         path.write_text('{oops')
         self.assertEqual((again.level(), again.level(old)), ('no_access', 'no_access'))
         with self.assertRaises(al.Refused):
             again.set_mail('send')
+        with self.assertRaises(al.Refused):
+            again.set_mail(['draft_only'])
 
 
 if __name__ == '__main__':
