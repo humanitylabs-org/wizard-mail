@@ -1,6 +1,6 @@
 /* Mail Settings, modelled on Wizard Messenger's Settings (Miguel): "Connected accounts" as flat brand tiles with a
- * green dot, a + tile that opens the in-app Quick connect sheet (connect.js), and "Agent access": one row with the
- * same picker as Messenger (No access / Read-only / Draft only (recommended)).
+ * green dot, a + tile that opens the in-app Quick connect sheet (connect.js), and "Agent access": a row per
+ * agent with the same picker as Messenger (No access / Read-only / Draft only (recommended)).
  *
  * The level is kept and enforced by the source apps (wizard-google, wizard-microsoft: agent_access.py), so it holds
  * even when an agent calls their tools directly. This screen reads and writes it through their owner routes on this
@@ -26,7 +26,6 @@
   const VIA = { composio: 'Quick connect', 'own-client': 'Your own Google app', 'own-app': 'Your own Microsoft app' };
   const LEVEL_TEXT = { no_access: 'Agents can\'t read your mail.', read_only: 'Agents read and search your mail. They can\'t draft or send.',
     draft_only: 'Agents read, sort and write drafts. Only you send, from Mail.' };
-  const RANK = { no_access: 0, read_only: 1, draft_only: 2 };
 
   function el(tag, text, cls, attrs) {
     const n = document.createElement(tag);
@@ -152,18 +151,22 @@
       if (imap) out.push(imap);
       return out;
     }
-    // A row per agent (wizard-os#2076). One level for every source; if they ever differ, show the stricter one
-    // (choosing sets them all). A source app without a level per agent yet only has the one for all: the main row's.
+    // A row per agent (wizard-os#2076). Choosing sets the level at every source. A row shows what the
+    // sources with an account say, and no level when they differ: never one that an account does not have. A source app without a level per agent yet only has the one for all: the main row's.
     const levels = known[0].access.levels;
     const rows = new Map([['main', known.flatMap(s => s.access.agents || []).find(a => a.main) || { id: 'main', label: 'Agents' }]]);
     for (const s of known) for (const a of s.access.agents || []) if (!rows.has(a.id) && !a.others) rows.set(a.id, a);
     const others = known.flatMap(s => s.access.agents || []).find(a => a.others);  // last: earlier agents that are not listed
     if (others) rows.set(others.id, others);
     const at = (s, id) => id === 'main' ? s.access.mail : ((s.access.agents || []).find(a => a.id === id) || {}).level;
-    const strictest = id => known.map(s => at(s, id)).filter(Boolean).sort((x, y) => RANK[x] - RANK[y])[0];
+    const used = known.some(s => s.accounts.length) ? known.filter(s => s.accounts.length) : known;
+    // A source that does not list an agent yet may still serve it, at the level of its other earlier agents.
+    const has = (s, id) => at(s, id) || ((s.access.agents || []).find(a => a.others) || {}).level;
+    const differs = id => new Set(used.map(s => has(s, id)).filter(Boolean)).size > 1;
+    const shown = id => differs(id) ? '' : used.map(s => has(s, id)).concat(known.map(s => at(s, id))).find(Boolean);
     const single = rows.size === 1;
     const group = el('div', null, 'wst-group');
-    const note = el('p', LEVEL_TEXT[strictest('main')] || '', 'wst-note');
+    const note = el('p', LEVEL_TEXT[shown('main')] || '', 'wst-note');
     for (const agent of rows.values()) {
       const row = el('div', null, 'wst-row');
       const choice = el('select', null, 'wst-level', { 'aria-label': single ? 'What your agents may do with mail' : `What ${agent.label} may do with mail` });
@@ -171,7 +174,8 @@
         const o = el('option', l.label + (l.recommended ? ' (recommended)' : ''), null, { value: l.id, title: LEVEL_TEXT[l.id] || l.what });
         choice.append(o);
       }
-      choice.value = strictest(agent.id);
+      if (differs(agent.id)) choice.prepend(el('option', 'Set differently', null, { value: '', disabled: '' }));
+      choice.value = shown(agent.id);
       choice.onchange = async () => {
         const want = choice.value;
         choice.disabled = true;
@@ -185,7 +189,7 @@
           note.textContent = LEVEL_TEXT[want] || '';
           say(`${single ? 'Agent access' : agent.label}: ${levels.find(l => l.id === want).label}`);
         } catch (e) {
-          choice.value = strictest(agent.id);
+          choice.value = shown(agent.id);
           say(e.message);
         } finally { choice.disabled = false; }
       };
@@ -198,7 +202,7 @@
     const shared = known.filter(s => !s.access.agents);
     if (shared.length && !single) out.push(el('p', `Update the ${shared.map(s => NAMES[s.id]).join(' and ')} app: until then all agents share one level there.`, 'wst-muted'));
     if (imap) out.push(imap);
-    if ([...rows.keys()].some(id => new Set(known.map(s => at(s, id)).filter(Boolean)).size > 1)) out.push(el('p', 'Your accounts were set differently; choosing sets them all.', 'wst-muted'));
+    if ([...rows.keys()].some(differs)) out.push(el('p', '"Set differently": not the same for all your accounts; choosing sets them all.', 'wst-muted'));
     return out;
   }
 

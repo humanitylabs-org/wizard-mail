@@ -63,6 +63,21 @@ class AgentKeys(test_mail.HttpBase):
         self.assertIn('mail_draft', self.tools('hermes'))
         self.assertLess(time.monotonic() - began, 3.5)
 
+    def test_a_source_that_is_away_counts_as_it_last_answered(self):
+        self.g.levels, self.m.levels = {'reader': 'read_only'}, {}
+        google = self.app.mailbox.sources['google']
+        ask = google.call
+        self.assertEqual(self.tools('reader'), {'mail_accounts', 'mail_list', 'mail_read'})
+        def down(*a, **k):
+            raise test_mail.sources.MailError(503, 'source_unavailable', 'starting')
+        google.call = down  # restarting: refuses at once
+        self.assertEqual(self.tools('reader'), {'mail_accounts', 'mail_list', 'mail_read'})
+        self.assertEqual(self.tools('new'), {'mail_accounts'})  # an app that is not installed says nothing for anyone
+        asked = []
+        google.call = lambda *a, **k: asked.append(1) or time.sleep(4) or ask(*a, **k)
+        self.assertEqual(self.tools('new'), {'mail_accounts'})
+        self.assertEqual((self.tools('new'), len(asked)), ({'mail_accounts'}, 1))  # one question at a time
+
     def test_imap_accounts_have_a_level_per_agent_too(self):
         source = self.app.mailbox.sources['imap']
         source.search = lambda args: {'messages': []}

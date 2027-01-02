@@ -235,7 +235,7 @@ html.wz-hosted .wc-layer { background: var(--wz-panel, color-mix(in srgb, var(--
 .wst-group > * + * { border-top: 1px solid var(--wz-border); }
 .wst-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 4px 6px 4px 14px; }
 .wst-agent { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; white-space: nowrap; }
-.wz-sheet select.wst-level { flex: 0 1 auto; width: auto; min-width: 0; max-width: none; min-height: 44px; text-overflow: ellipsis; padding: 0 4px; border: 0; background: none; color: var(--wz-text-secondary);
+.wz-sheet select.wst-level { flex: 0 1000 auto; width: auto; min-width: 8.5rem; max-width: none; min-height: 44px; text-overflow: ellipsis; padding: 0 4px; border: 0; background: none; color: var(--wz-text-secondary);
   font: inherit; font-size: 1rem; text-align: right; cursor: pointer; }
 .wz-sheet select.wst-level option { color: var(--wz-text); background: var(--wz-panel, var(--wz-base)); }
 .wst-note, .wst-muted { margin: 8px 2px 0; color: var(--wz-text-muted); font-size: var(--wz-text-sm, .8125rem); line-height: 1.4; }

@@ -389,6 +389,7 @@ class Mailbox:
         self.clock = clock
         self.cache, self.lock = {}, threading.Lock()
         self.pool = ThreadPoolExecutor(max_workers=8)
+        self.asking, self.said = {}, {}  # levels(): (source, agent) -> the question under way, the last answer
         self.unread_snap, self.unread_job, self.unread_dirty, self.unread_gen = None, None, False, 0
         self.caps = {}   # source id -> (until, offers mail_update_bulk + mail_search ids_only)
         self.tool_lists = {}  # source id -> the tools its /v1/status listed (None: it lists none)
@@ -437,14 +438,28 @@ class Mailbox:
 
     def levels(self, caller):
         """This agent's mail level at each source that has accounts (or at each one that answers, when none has), for
-        its tool list. None: some source did not say in time. The sources check every call themselves."""
-        jobs = [self.pool.submit(self._status, src, caller) for src in self._live().values()]
+        its tool list. A source that is slow or restarting counts as it last answered. None: one never said yet. The
+        sources check every call themselves."""
+        keys = {(sid, str(caller)): src for sid, src in self._live().items()}
+        with self.lock:
+            for key, src in keys.items():
+                if key not in self.asking or self.asking[key].done():  # never a second question to a source that hangs
+                    self.asking[key] = self.pool.submit(self._remember_level, key, src, caller)
+            jobs = [self.asking[key] for key in keys]
         wait(jobs, timeout=LEVELS_WAIT)
-        if not all(job.done() for job in jobs):
+        if not all(key in self.said for key in keys):
             return None
-        found = [s for s in (job.result() for job in jobs) if s['available']]
-        levels = [(s['agent_access'] or {}).get('level') for s in [s for s in found if s['accounts']] or found]
+        found = [self.said[key] for key in keys if self.said[key]]
+        levels = [level for has, level in [f for f in found if f[0]] or found]
         return None if None in levels else levels
+
+    def _remember_level(self, key, source, caller):
+        """(has accounts, level) as the source says; None for an app that never answered (not installed)."""
+        s = self._status(source, caller)
+        if s['available']:
+            self.said[key] = (bool(s['accounts']), (s['agent_access'] or {}).get('level'))
+        else:
+            self.said.setdefault(key, None)
 
     def _live(self):
         """The sources in use now: Connected accounts only while its switch is on."""
