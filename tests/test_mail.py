@@ -1,6 +1,7 @@
 """Wizard Mail tests. The Google and Microsoft apps are fakes (labelled) speaking wizard.mail-calendar/1 over real HTTP;
 nothing talks to Google, Microsoft or Composio."""
 import base64
+import hashlib
 import http.client
 import json
 import re
@@ -28,6 +29,7 @@ class FakeSource:
     def __init__(self, sid, accounts):
         self.sid, self.accounts, self.calls, self.drafts, self.sent, self.flags = sid, accounts, [], {}, [], {}
         self.fail = None
+        self.levels = None  # {agent: level}: a source with a level per agent, which takes agents only with Mail's grant
         self.old_contract = False  # True: a source app from before contract 1.2 (no draft attachments)
         self.bulk = False   # True: lists mail_update_bulk (contract 1.3: ids-only search + one batchModify per 1000 ids)
         self.bulk_404 = False  # True: lists it but answers 404 (an odd, older source)
@@ -51,6 +53,9 @@ class FakeSource:
                 assert not self.headers.get('Origin') and not self.headers.get('Cookie')
                 source.calls.append(('GET', self.path, None, self.headers.get('X-Wizard-Agent')))
                 status = {'accounts': source.accounts}
+                if source.levels is not None:
+                    level = source.levels.get(self.headers.get('X-Wizard-Agent') or 'main', 'no_access')
+                    status.update(per_agent_callers=True, mail_access={'level': level, 'label': level})
                 if source.bulk:
                     status['mail_calendar'] = {'contract': 'wizard.mail-calendar/1', 'tools': ['mail_get', 'mail_search', 'mail_update', 'mail_update_bulk']}
                 self.reply(200, status)
@@ -61,6 +66,10 @@ class FakeSource:
                 tool = self.path.rsplit('/', 1)[1]
                 source.calls.append(('POST', tool, body, self.headers.get('X-Wizard-Agent')))
                 source.grants_seen.append(self.headers.get('X-Wizard-Grant'))
+                if source.levels is not None and self.headers.get('X-Wizard-Grant') != source.grant:
+                    return self.reply(401, {'error': {'code': 'gateway_grant_required', 'message': 'Not directly.'}})
+                if source.levels is not None and self.headers.get('X-Wizard-Agent') and source.levels.get(self.headers['X-Wizard-Agent'], 'no_access') == 'no_access':
+                    return self.reply(403, {'error': {'code': 'agent_access_denied', 'message': 'No access.'}})
                 if source.fail:
                     return self.reply(*source.fail)
                 # Like the real sources (agent_access.py): only Mail's grant may send.
@@ -262,12 +271,17 @@ class MailboxTests(Base):
         self.assertFalse(full['unread_only'])
 
     def test_cache_until_a_change(self):
-        self.box.list('google:me@gmail.com', 'inbox')
-        self.box.list('google:me@gmail.com', 'inbox')
-        self.assertEqual(len([c for c in self.g.calls if c[1] == 'mail_search']), 1)
+        look = lambda caller: self.box.list('google:me@gmail.com', 'inbox', caller=caller)
+        searches = lambda: len([c for c in self.g.calls if c[1] == 'mail_search'])
+        look(sources.OWNER)
+        look(sources.OWNER)
+        self.assertEqual(searches(), 1)
         self.box.update('google:me@gmail.com', 'g0', {'read': True})
-        self.box.list('google:me@gmail.com', 'inbox')
-        self.assertEqual(len([c for c in self.g.calls if c[1] == 'mail_search']), 2)
+        look(sources.OWNER)
+        self.assertEqual(searches(), 2)
+        look(sources.agent('helper'))  # an agent is asked for at the source every time: its level may have changed
+        look(sources.agent('helper'))
+        self.assertEqual(searches(), 4)
 
     def test_read_is_cleaned_and_agent_text_has_no_html(self):
         v = self.box.read('google:me@gmail.com', 'g0')
@@ -464,11 +478,14 @@ class BulkMarkTests(Base):
 
 
 class HttpBase(Base):
-    """Mail's server over the two fake sources."""
+    """Mail's server over the two fake sources. Agents come through the gateway: /mcp calls carry its key."""
     HOST = 'box.tail.ts.net:8444'
+    GATEWAY = 'the-gateways-key-for-wizard-mail'
 
     def setUp(self):
         super().setUp()
+        self.grants_file.write_text(json.dumps({**json.loads(self.grants_file.read_text()), 'incoming': [
+            {'from': 'host:agent-service', 'sha256': hashlib.sha256(self.GATEWAY.encode()).hexdigest()}]}))
         config = server.Config({'PORT': '0', 'WIZARD_TRUSTED_HOSTS': 'box.tail.ts.net', 'WIZARD_OWNER_LOGINS': 'owner@example.com',
                                 'MAIL_SOURCES': f'google={self.g.base},microsoft={self.m.base}', 'WIZARD_GRANTS_FILE': str(self.grants_file),
                                 'MAIL_DATA': tempfile.mkdtemp()})
@@ -483,7 +500,7 @@ class HttpBase(Base):
         super().tearDown()
 
     def req(self, method, path, body=None, headers=None, owner=True):
-        h = {'Host': self.HOST}
+        h = {'Host': self.HOST, **({'X-Wizard-Grant': self.GATEWAY} if path == '/mcp' else {})}
         if owner:
             h.update({'Tailscale-User-Login': 'owner@example.com', 'X-Wizard-Request': 'mail', 'Sec-Fetch-Site': 'same-origin'})
             if method == 'POST':

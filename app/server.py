@@ -21,6 +21,7 @@ import agent_inbox  # noqa: E402
 import imap as imap_mod  # noqa: E402
 import store as store_mod  # noqa: E402
 import sources as sources_mod  # noqa: E402
+from agent_levels import Grants, MailLevels, PER_AGENT_META, RANK, Refused  # noqa: E402
 from sources import MailError, OWNER  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -261,6 +262,17 @@ TOOLS = [
 ]
 
 
+# What an agent needs for each tool, at any one of its accounts.
+NEEDS = {'mail_accounts': 'no_access', 'mail_list': 'read_only', 'mail_read': 'read_only'}  # the rest writes
+
+
+def visible_tools(app, caller):
+    """The tools this agent's own level allows somewhere. When a source can't say, all of them: it checks every call."""
+    levels = app.mailbox.levels(caller)
+    best = max([RANK.get(level, 0) for level in levels]) if levels else RANK['draft_only']
+    return [t for t in TOOLS if RANK[NEEDS.get(t['name'], 'draft_only')] <= best]
+
+
 def rpc(app, message, caller=None):
     caller = caller or sources_mod.agent(None)
     if not isinstance(message, dict) or message.get('jsonrpc') != '2.0' or not isinstance(message.get('method'), str):
@@ -274,7 +286,7 @@ def rpc(app, message, caller=None):
     if method == 'ping':
         return {'jsonrpc': '2.0', 'id': rid, 'result': {}}
     if method == 'tools/list':
-        return {'jsonrpc': '2.0', 'id': rid, 'result': {'tools': TOOLS}}
+        return {'jsonrpc': '2.0', 'id': rid, 'result': {'tools': visible_tools(app, caller), '_meta': PER_AGENT_META}}
     if method != 'tools/call' or not isinstance(params, dict):
         return {'jsonrpc': '2.0', 'id': rid, 'error': {'code': -32601, 'message': 'Method not found'}}
     name, args = params.get('name'), params.get('arguments') or {}
@@ -321,8 +333,13 @@ class App:
         # IMAP accounts (wizard-mail#75; on for everyone since 0.21.0): Mail itself is their source; passwords stay in
         # DATA/imap.
         self.imap_accounts = imap_mod.Accounts(config.data_dir)
+        # Who an agent is comes from the gateway's key only; its level for IMAP mail is kept here, as the source apps keep
+        # theirs (wizard-os#2076).
+        self.callers = Grants(config.grants_file)
+        self.imap_access = MailLevels(config.data_dir / 'imap-access.json')
+        self.imap_access.start(bool(self.imap_accounts.all()))
         if imap_mod.SOURCE_ID not in self.mailbox.sources:
-            self.mailbox.sources[imap_mod.SOURCE_ID] = imap_mod.ImapSource(self.imap_accounts)
+            self.mailbox.sources[imap_mod.SOURCE_ID] = imap_mod.ImapSource(self.imap_accounts, access=self.imap_access)
         self.watcher = agent_inbox.Watcher(self.mailbox, config.data_dir,
                                            service=config.agent_service, token=config.agent_token)
         self.mailbox.written = sources_mod.WrittenDrafts(config.data_dir / 'agent-drafts.json')
@@ -335,7 +352,13 @@ class App:
 
     # ----- IMAP accounts (wizard-mail#75): the owner's own screens only, never MCP; passwords never come back -----
     def imap_list(self):
-        return {'accounts': [imap_mod.public(a) for a in self.imap_accounts.all().values()]}
+        return {'accounts': [imap_mod.public(a) for a in self.imap_accounts.all().values()], 'agent_access': self.imap_access.mail_view()}
+
+    def imap_agent_access(self, body):
+        if not {'mail'} <= set(body) <= {'mail', 'agent'}:
+            raise MailError(400, 'invalid_body', 'Send {"mail": <level>, "agent": <agent id>}.')
+        self.imap_access.set_mail(body['mail'], body.get('agent'))
+        return {'agent_access': self.imap_access.mail_view()}
 
     def imap_add(self, fields):
         entry = imap_mod.clean(fields)
@@ -432,11 +455,14 @@ def handler_for(app):
             host = (self.headers.get('Host') or '').lower()
             supplied = self.headers.get('Authorization', '')
             if config.admin_token and supplied and hmac.compare_digest(supplied, 'Bearer ' + config.admin_token):
-                return sources_mod.agent(self.headers.get('X-Wizard-Agent'))
+                return sources_mod.agent('main')  # the owner's own secret: the main agent, whatever name is given
             if not (host in config.local_hosts and not supplied):
                 raise MailError(401, 'not_box_local', 'MCP is for agents on this box.')
-            # An agent: Mail passes its name on and never its own grant, so the source applies the owner's agent level.
-            return sources_mod.agent(self.headers.get('X-Wizard-Agent'))
+            caller = app.callers.resolve(self.headers)
+            if caller.startswith('app:'):
+                raise Refused(403, 'agents_only', 'These tools are for agents. Use the app this mail is in.')
+            app.imap_access.seen(caller)
+            return caller
 
         def body(self, limit=MAX_BODY):
             if (self.headers.get('Content-Type') or '').split(';')[0].strip().lower() != 'application/json':
@@ -566,7 +592,9 @@ def handler_for(app):
                 if path == '/api/connected-connect':
                     return self.send_json(200, box.connected_connect())
                 if path == '/api/connected-agent-access':
-                    return self.send_json(200, box.connected_agent_access(body.get('mail')))
+                    return self.send_json(200, box.connected_agent_access(body))
+                if path == '/api/imap/agent-access':
+                    return self.send_json(200, app.imap_agent_access(body))
                 if path == '/api/mark-all-read':
                     # The top "Mark all as read" button: the list's account scope, folder and search. background: true
                     # answers at once with a job the button polls (GET /api/mark-all-read?job=) to show its progress.
@@ -585,6 +613,8 @@ def handler_for(app):
                 raise MailError(404, 'not_found', 'Not found.')
             except MailError as problem:
                 self.fail(problem)
+            except Refused as problem:
+                self.fail(MailError(problem.status, problem.code, problem.message))
 
     return Handler
 

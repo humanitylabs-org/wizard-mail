@@ -14,8 +14,9 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 
+import agent_levels
 import sanitize
 
 CONTRACT = 'wizard.mail-calendar/1'
@@ -101,19 +102,18 @@ def parse_sources(value):
 
 
 OWNER = 'owner'
-AGENT_NAME = re.compile(r'[a-z0-9][a-z0-9_-]{0,62}')
+LEVELS_WAIT = 2.5    # the gateway waits 4 s for a tool list, so Mail asks the sources no longer than this
 
 
 def agent(name):
-    """The caller for a request made by an agent through Mail's MCP. The source applies the owner's agent level."""
-    name = str(name or 'main').strip().lower()
-    return 'agent:' + (name if AGENT_NAME.fullmatch(name) else 'main')
+    """The caller for a request made by an agent. The source applies that agent's own level."""
+    return agent_levels.Agent.named(name)
 
 
 class Grants:
-    """Mail's App Manager grants (`outgoing: {<app id>: <token>}` in $WIZARD_GRANTS_FILE). Mail shows a source app its
-    grant only for requests made by the owner's signed-in screen, so the source can tell the owner's Send apart from
-    an agent (wizard-google / wizard-microsoft `agent_access.py`). Never logged, never returned."""
+    """Mail's App Manager grants (`outgoing: {<app id>: <token>}` in $WIZARD_GRANTS_FILE). Shown to a source app alone
+    it means the owner's own tap in Mail; with an agent's name it passes on an agent the gateway named to Mail
+    (agent_levels.py). Never logged, never returned."""
 
     def __init__(self, path):
         self.path = path
@@ -152,16 +152,20 @@ class Source:
     def __init__(self, sid, base, timeout=30, grants=None):
         self.id, self.base, self.timeout = sid, base, timeout
         self.grants = grants
+        self.relay = agent_levels.Relay(lambda who: self._send('GET', '/v1/status', None, who))
         self.opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
     def call(self, method, path, body=None, caller=None, timeout=None, limit=MAX_ANSWER):
+        caller = caller or agent(None)
+        grant = self.grants.token(APPS[self.id]) if self.grants else None
+        send = lambda who: self._send(method, path, body, who, caller, timeout, limit)
+        if caller == OWNER:  # without its grant Mail is no more than an unknown caller, held to the agents' level
+            return send({'X-Wizard-Grant': grant} if grant else {'X-Wizard-Agent': 'wizard-mail'})
+        return self.relay.send(caller, grant, send)
+
+    def _send(self, method, path, body, who, caller=None, timeout=None, limit=MAX_ANSWER):
         data = json.dumps(body).encode() if body is not None else None
-        headers = {'Accept': 'application/json', 'Content-Type': 'application/json'}
-        grant = self.grants.token(APPS[self.id]) if caller == OWNER and self.grants else None
-        if grant:
-            headers['X-Wizard-Grant'] = grant  # the owner's own tap in Mail
-        else:
-            headers['X-Wizard-Agent'] = (caller or agent(None)).split(':', 1)[-1] if caller != OWNER else 'wizard-mail'
+        headers = {'Accept': 'application/json', 'Content-Type': 'application/json', **who}
         request = urllib.request.Request(self.base + path, data=data, method=method, headers=headers)
         try:
             with self.opener.open(request, timeout=timeout or self.timeout) as response:
@@ -180,7 +184,7 @@ class Source:
             value = {}
         if status >= 400:
             err = value.get('error') if isinstance(value, dict) and isinstance(value.get('error'), dict) else {}
-            if caller == OWNER and err.get('code') in ('agent_send_refused', 'agent_access_denied'):
+            if caller == OWNER and err.get('code') in ('agent_send_refused', 'agent_access_denied', agent_levels.KEY_REFUSED):
                 # The source did not recognise Mail's grant (an older App Manager or source app): say so to the owner.
                 raise MailError(403, 'owner_not_recognised', f'The {NAMES[self.id]} app did not recognise Mail. Update Mail and the '
                                 f'{NAMES[self.id]} app, then try again. Your draft is saved.', source=self.id)
@@ -218,7 +222,7 @@ class ConnectedSource(Source):
         if caller == OWNER:
             headers['X-Wizard-Owner'] = '1'
         else:
-            headers['X-Wizard-Agent'] = (caller or agent(None)).split(':', 1)[-1]
+            headers.update(agent_levels.relay(caller or agent(None)))
         request = urllib.request.Request(base + '/service/mail' + path, data=data, method=method, headers=headers)
         try:
             with self.opener.open(request, timeout=timeout or self.timeout) as response:
@@ -424,9 +428,23 @@ class Mailbox:
 
     def accounts(self, caller=None):
         found = list(self.pool.map(lambda src: self._status(src, caller), self._live().values()))
+        for s in found:
+            if caller != OWNER and (s.get('agent_access') or {}).get('level') == 'no_access':
+                s['accounts'] = []  # not even the addresses
         usable = [a for s in found for a in s['accounts'] if a['mail'] and a['status'] == 'active']
         return {'contract': CONTRACT, 'sources': found, 'connected': bool(usable),
                 'needs_attention': [a for s in found for a in s['accounts'] if a['status'] != 'active']}
+
+    def levels(self, caller):
+        """This agent's mail level at each source that has accounts (or at each one that answers, when none has), for
+        its tool list. None: some source did not say in time. The sources check every call themselves."""
+        jobs = [self.pool.submit(self._status, src, caller) for src in self._live().values()]
+        wait(jobs, timeout=LEVELS_WAIT)
+        if not all(job.done() for job in jobs):
+            return None
+        found = [s for s in (job.result() for job in jobs) if s['available']]
+        levels = [(s['agent_access'] or {}).get('level') for s in [s for s in found if s['accounts']] or found]
+        return None if None in levels else levels
 
     def _live(self):
         """The sources in use now: Connected accounts only while its switch is on."""
@@ -443,7 +461,13 @@ class Mailbox:
                     for a in value.get('accounts') or [] if isinstance(a, dict) and a.get('email')]
         access = value.get('mail_access') if isinstance(value.get('mail_access'), dict) else None
         return {'accounts': accounts, 'manage': '/connected-accounts/',
-                'agent_access': {'mail': access.get('level'), 'levels': access.get('levels') or []} if access else None}
+                'agent_access': self._connected_access(access) if access else None}
+
+    @staticmethod
+    def _connected_access(access):
+        """The same shape as the source apps' own; `agents` only from a Connected accounts with a level per agent."""
+        rows = {'agents': access['agents']} if isinstance(access.get('agents'), list) else {}
+        return {'mail': access.get('level'), 'levels': access.get('levels') or [], **rows}
 
     def connected_connect(self):
         """Connect Gmail from inside Mail (wizard-connectors#21): the owner's tap asks Connected accounts to start
@@ -454,12 +478,12 @@ class Mailbox:
             raise MailError(502, 'source_error', 'Connected accounts could not start the Google sign-in.', source=CONNECTED)
         return {'authorization_url': url}
 
-    def connected_agent_access(self, level):
+    def connected_agent_access(self, body):
         if not self.connected_on():
             raise MailError(404, 'not_found', 'Not found.')
-        value = self.sources[CONNECTED].call('POST', '/v1/agent_access', {'mail': level}, OWNER)
+        value = self.sources[CONNECTED].call('POST', '/v1/agent_access', {k: body[k] for k in ('mail', 'agent') if k in body}, OWNER)
         access = value.get('agent_access') if isinstance(value.get('agent_access'), dict) else {}
-        return {'agent_access': {'mail': access.get('level'), 'levels': access.get('levels') or []}}
+        return {'agent_access': self._connected_access(access)}
 
     def _resolve(self, key, need='mail'):
         if not isinstance(key, str) or ':' not in key or len(key) > 300:
@@ -474,6 +498,9 @@ class Mailbox:
             status = self.accounts(caller)
             targets = [(self.sources[a['source']], a['email']) for s in status['sources'] for a in s['accounts']
                        if a['mail'] and a['status'] == 'active']
+            if not targets and any((s.get('agent_access') or {}).get('level') == 'no_access' for s in status['sources'] if caller != OWNER):
+                raise MailError(403, 'agent_access_denied', 'This agent\'s access to mail is No access. The owner changes it in '
+                                                            'Mail > Settings > Agent access.')
             if not targets:
                 raise MailError(409, 'not_connected', 'Connect an email account first.')
             return targets
@@ -488,9 +515,9 @@ class Mailbox:
         limit = max(1, min(int(limit or MAX_PAGE), 25))
         tokens = _cursor_in(cursor)
         unread = unread is True
-        cache_key = (caller == OWNER, key or 'all', folder, query, cursor, limit, unread)  # agents never read the owner's cached answers
+        cache_key = (str(caller), key or 'all', folder, query, cursor, limit, unread)
         with self.lock:
-            hit = self.cache.get(cache_key)
+            hit = self.cache.get(cache_key) if caller == OWNER else None  # an agent's level is checked by the source every time
             fresh = hit and hit[0] > self.clock()
         if fresh:
             if hit[1].get('store') is True and self.store_view:
@@ -510,7 +537,8 @@ class Mailbox:
         result = self._direct(targets, folder, query, tokens, limit, caller, unread)
         with self.lock:
             self.cache = {k: v for k, v in self.cache.items() if v[0] > self.clock()}
-            self.cache[cache_key] = (self.clock() + LIST_TTL, result)
+            if caller == OWNER:
+                self.cache[cache_key] = (self.clock() + LIST_TTL, result)
         return result
 
     def _with_imap(self, stored, imap_targets, folder, query, tokens, limit, caller, unread):
